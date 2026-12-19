@@ -1,0 +1,460 @@
+import { firebaseConfig, OWNER_EMAIL, USE_EMULATOR } from './config.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import { getFirestore, doc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const DAYN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MK = { P: 'Present', H: 'Half day', L: 'Paid leave', A: 'Absent' };
+const CYCLE = ['', 'P', 'H', 'L', 'A'];
+const monthName = m => new Date(m + '-01T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+const hm = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const dur = ms => { const m = Math.max(0, Math.round(ms / 60000)); return Math.floor(m / 60) + 'h\u00a0' + pad(m % 60) + 'm'; };
+const fmtDist = m => m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m';
+function newCode() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 6; i++) s += a[Math.floor(Math.random() * a.length)]; return s; }
+function haversine(a, b, c, d) { const R = 6371000, r = x => x * Math.PI / 180; const x = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); }
+function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), 3500); }
+function shiftMonth(m, n) { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 + n, 1); return ymd(d).slice(0, 7); }
+
+/* ---------- setup check ---------- */
+if (String(firebaseConfig.apiKey).startsWith('PASTE')) {
+  $('#main').innerHTML = `<div class="auth"><h2>Almost ready</h2><p>This app isn't connected to its database yet. Fill in <b>config.js</b> with your Firebase project's settings, as described in SETUP.md.</p></div>`;
+  $('#status').textContent = 'Setup needed';
+  throw new Error('config.js not filled in');
+}
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+if (USE_EMULATOR) { connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); connectFirestoreEmulator(db, '127.0.0.1', 8080); }
+
+/* ---------- state ---------- */
+const S = {
+  user: null, owner: false, loaded: false, view: 'mark', date: ymd(new Date()), authMode: 'in',
+  set: { biz: '', cur: '₹', off: [0], fullH: 6, halfH: 3, office: null },
+  emps: {}, att: {}, punches: [], links: {}, notices: [],
+  me: { link: undefined, empId: undefined, emp: null, att: null, punches: [], month: ymd(new Date()).slice(0, 7), newIds: null },
+  busy: null, geoMsg: '', geoBad: false, office: null
+};
+let subs = [], monthSubs = [], meSubs = [];
+const month = () => S.date.slice(0, 7);
+const emps = () => Object.values(S.emps).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+const fmt = (v, cur) => { cur = cur || S.set.cur; return cur + '\u00a0' + Math.round(v || 0).toLocaleString(cur === '₹' ? 'en-IN' : undefined); };
+function fail(e) { console.error(e); toast(e && e.code === 'permission-denied' ? 'Not allowed: the server refused this change.' : 'Could not save. Check your connection and try again.'); }
+function sub(ref, fn, list = subs) { list.push(onSnapshot(ref, fn, e => { console.error(e); if (e.code === 'permission-denied') toast('Access refused for some records.'); })); }
+function stop(list) { list.splice(0).forEach(u => u()); }
+function normSet(d) { return { biz: d.biz || '', cur: d.cur || '₹', off: Array.isArray(d.off) ? d.off.map(Number) : [0], fullH: +d.fullH || 6, halfH: d.halfH != null ? +d.halfH : 3, office: d.office || null }; }
+function punchFrom(d) { const x = d.data({ serverTimestamps: 'estimate' }); return { ...x, id: d.id, at: x.at && x.at.toMillis ? x.at.toMillis() : Date.now() }; }
+
+/* ---------- calculations ---------- */
+function monthInfo(m) {
+  const [y, mo] = m.split('-').map(Number); const n = new Date(y, mo, 0).getDate(); let w = 0; const days = [];
+  for (let d = 1; d <= n; d++) { const wd = new Date(y, mo - 1, d).getDay(); const off = S.set.off.includes(wd); if (!off) w++; days.push({ d, wd, off }); }
+  return { n, w, days };
+}
+// Pair check-ins and check-outs into sessions, grouped by day of month.
+function sessions(punches) {
+  const days = {}; let open = null;
+  for (const p of [...punches].sort((a, b) => a.at - b.at)) {
+    if (p.type === 'in') { open = { i: p.at, o: 0, pin: p, pout: null }; (days[p.day] || (days[p.day] = [])).push(open); }
+    else if (open) { open.o = p.at; open.pout = p; open = null; }
+  }
+  return days;
+}
+const sumMs = (ses, live) => (ses || []).reduce((t, s) => t + Math.max(0, (s.o || (live ? Date.now() : s.i)) - s.i), 0);
+const isOpen = ses => !!(ses && ses.length && !ses[ses.length - 1].o);
+function derive(ses, live) {
+  if (live && isOpen(ses)) return 'P';
+  const h = sumMs(ses, false) / 36e5;
+  if (h === 0 && isOpen(ses)) return '';
+  return h >= S.set.fullH ? 'P' : h >= S.set.halfH ? 'H' : 'A';
+}
+function calc(e, attDoc, sbd, m) {
+  const info = monthInfo(m), today = ymd(new Date()), c = { P: 0, H: 0, L: 0, A: 0 }, marks = []; let ms = 0;
+  for (const x of info.days) {
+    const dd = pad(x.d), man = attDoc && attDoc.days && attDoc.days[dd], ses = sbd[dd] || [], live = m + '-' + dd === today;
+    const h = sumMs(ses, live); ms += h;
+    let mk = man || '', auto = false;
+    if (!man && ses.length) { mk = derive(ses, live); auto = !!mk; }
+    if (mk in c) c[mk]++;
+    marks.push({ ...x, dd, mk, auto, ses, h, live });
+  }
+  const paid = c.P + c.H / 2 + c.L, rate = info.w ? (+e.salary || 0) / info.w : 0, adj = (attDoc && attDoc.adj) || {};
+  const earned = rate * paid, net = earned + (+adj.bonus || 0) - (+adj.ded || 0);
+  return { c, paid, rate, earned, adj, net, w: info.w, ms, marks };
+}
+const empSessions = e => sessions(S.punches.filter(p => p.empId === e.id));
+
+/* ---------- owner: data ---------- */
+function startOwner() {
+  sub(doc(db, 'settings', 'main'), s => { if (s.exists()) S.set = normSet(s.data()); render(); });
+  sub(collection(db, 'employees'), s => {
+    S.emps = {}; s.forEach(d => { S.emps[d.id] = { ...d.data(), id: d.id }; }); S.loaded = true;
+    for (const e of emps()) if (!e.code) setDoc(doc(db, 'employees', e.id), { code: newCode() }, { merge: true }).catch(fail);
+    doLinks(); render();
+  });
+  sub(collection(db, 'links'), s => { S.links = {}; s.forEach(d => { S.links[d.id] = d.data(); }); doLinks(); render(); });
+  sub(query(collection(db, 'notices'), orderBy('at', 'desc'), limit(50)), s => { S.notices = s.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id })); render(); });
+  watchMonth();
+}
+function watchMonth() {
+  stop(monthSubs); const m = month(); S.att = {}; S.punches = [];
+  sub(query(collection(db, 'att'), where('month', '==', m)), s => { S.att = {}; s.forEach(d => { const x = d.data(); S.att[x.empId] = x; }); render(); }, monthSubs);
+  sub(query(collection(db, 'punches'), where('month', '==', m)), s => { S.punches = s.docs.map(punchFrom); render(); }, monthSubs);
+}
+const linking = new Set();
+async function doLinks() {
+  if (!S.loaded) return;
+  for (const uid in S.links) {
+    const code = String(S.links[uid].code || '').toUpperCase().trim();
+    if (!code || linking.has(uid) || emps().some(o => o.uid === uid)) continue;
+    const e = emps().find(x => x.code === code && !x.uid); if (!e) continue;
+    linking.add(uid);
+    try {
+      const b = writeBatch(db);
+      b.set(doc(db, 'employees', e.id), { uid, linkedEmail: S.links[uid].email || '', linkedName: S.links[uid].name || '' }, { merge: true });
+      b.set(doc(db, 'members', uid), { empId: e.id });
+      const old = await getDocs(query(collection(db, 'att'), where('empId', '==', e.id)));
+      old.forEach(d => b.set(d.ref, { uid }, { merge: true }));
+      await b.commit(); toast(e.name + ' is now linked to their account.');
+    } catch (err) { fail(err); }
+    linking.delete(uid);
+  }
+}
+async function setMark(e, dd, v) {
+  const m = month();
+  try { await setDoc(doc(db, 'att', e.id + '_' + m), { empId: e.id, uid: e.uid || '', month: m, days: { [dd]: v || deleteField() } }, { merge: true }); } catch (err) { fail(err); }
+}
+
+/* ---------- owner: views ---------- */
+function vMark() {
+  const list = emps(), m = month(), day = S.date.slice(8), d = new Date(S.date + 'T00:00'), isToday = S.date === ymd(new Date());
+  const isOff = S.set.off.includes(d.getDay()); const c = { P: 0, H: 0, L: 0, A: 0 }; let inNow = 0;
+  const rows = list.map(e => {
+    const ses = empSessions(e)[day] || [], man = ((S.att[e.id] || {}).days || {})[day] || '';
+    const mk = man || (ses.length ? derive(ses, isToday) : ''); if (mk in c) c[mk]++;
+    const open = isOpen(ses); if (isToday && open) inNow++;
+    const st = ses.map(s => {
+      const away = s.pout && !s.pout.inside ? ` <span class="bad">(left from ${fmtDist(s.pout.dist)} away)</span>` : '';
+      return `${hm(s.i)}–${s.o ? hm(s.o) : (isToday ? 'now' : '?')}${away}`;
+    }).join(', ');
+    const t = ses.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''}</span>` : '';
+    return `<li><div class="who"><b>${esc(e.name)}</b><span>${esc(e.role || '—')}${e.uid ? '' : ' · not linked'}</span>${t}</div>
+      <div class="marks" role="group" aria-label="Attendance for ${esc(e.name)}">${Object.keys(MK).map(k => `<button class="${k} ${!man && mk === k ? 'auto' : ''}" data-act="mark" data-id="${esc(e.id)}" data-v="${k}" aria-pressed="${man === k}" title="${!man && mk === k ? 'From check-in. Tap to confirm.' : ''}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>`;
+  });
+  return `<div class="bar"><div class="grp"><button data-act="day" data-v="-1" aria-label="Previous day">‹</button>
+    <input type="date" id="date" value="${S.date}" aria-label="Date"><button data-act="day" data-v="1" aria-label="Next day">›</button><button data-act="today">Today</button></div>
+    <button class="pri" data-act="allP" ${list.length ? '' : 'disabled'}>Mark everyone present</button></div>
+    ${S.set.office ? '' : '<p class="note warn">Set your office location in <a href="#settings">Settings</a> so employees can check in.</p>'}
+    ${isOff ? `<p class="note warn">${DAYN[d.getDay()]} is a weekly off. You can still mark people who worked.</p>` : ''}
+    <ul class="chips"><li>${d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</li>${isToday ? `<li>In office now <b>${inNow}</b></li>` : ''}
+    <li>Present <b>${c.P}</b></li><li>Half day <b>${c.H}</b></li><li>Leave <b>${c.L}</b></li><li>Absent <b>${c.A}</b></li></ul>
+    <ul class="roll">${rows.join('')}</ul>
+    <p class="sub" style="margin-top:12px;font-size:14px">A dashed outline is the mark worked out from check-ins: ${S.set.fullH}h or more is present, ${S.set.halfH}h or more is a half day, less is absent. Tap any mark to set it yourself; your mark always wins. Tap it again to go back to automatic.</p>`;
+}
+function monthBar(extra) {
+  return `<div class="bar"><div class="grp"><button data-act="mon" data-v="-1" aria-label="Previous month">‹</button><input type="month" id="month" value="${month()}" aria-label="Month"><button data-act="mon" data-v="1" aria-label="Next month">›</button></div>${extra || ''}</div>`;
+}
+function vRegister() {
+  const m = month(), info = monthInfo(m);
+  return monthBar(`<span class="sub">${info.w} working days · tap a box: P → H → L → A → automatic · underlined = from check-ins</span>`) +
+    `<div class="scroll"><table class="reg"><thead><tr><th>Employee</th>${info.days.map(x => `<th class="${x.off ? 'off' : ''}">${x.d}<br>${DAYN[x.wd][0]}</th>`).join('')}<th>P</th><th>H</th><th>L</th><th>A</th><th>Hours</th></tr></thead><tbody>
+    ${emps().map(e => { const r = calc(e, S.att[e.id], empSessions(e), m); return `<tr><td>${esc(e.name)}</td>${r.marks.map(x => `<td><button class="cell ${x.mk || (x.off ? 'off' : '')} ${x.auto ? 'auto' : ''}" data-act="cyc" data-id="${esc(e.id)}" data-d="${x.dd}" title="${x.h ? dur(x.h) : ''}" aria-label="${esc(e.name)}, day ${x.d}: ${x.mk ? MK[x.mk] : 'not marked'}${x.h ? ', ' + dur(x.h) : ''}">${x.mk}</button></td>`).join('')}
+    <td class="t">${r.c.P}</td><td class="t">${r.c.H}</td><td class="t">${r.c.L}</td><td class="t">${r.c.A}</td><td class="t">${r.ms ? dur(r.ms) : '—'}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function vSalary() {
+  const m = month(), info = monthInfo(m), tot = { g: 0, e: 0, b: 0, d: 0, n: 0 };
+  const rows = emps().map(e => {
+    const r = calc(e, S.att[e.id], empSessions(e), m); tot.g += +e.salary || 0; tot.e += r.earned; tot.b += +r.adj.bonus || 0; tot.d += +r.adj.ded || 0; tot.n += r.net;
+    return `<tr><td>${esc(e.name)}<br><span class="sub" style="font-size:13px">${esc(e.role || '')}</span></td><td class="n">${fmt(+e.salary || 0)}</td><td class="n">${r.paid} / ${r.w}</td><td class="n">${r.ms ? dur(r.ms) : '—'}</td><td class="n">${fmt(r.rate)}</td><td class="n">${fmt(r.earned)}</td>
+    <td class="n money"><input type="number" min="0" step="1" inputmode="decimal" data-adj="bonus" data-id="${esc(e.id)}" value="${esc(r.adj.bonus || '')}" placeholder="0" aria-label="Bonus for ${esc(e.name)}"></td>
+    <td class="n money"><input type="number" min="0" step="1" inputmode="decimal" data-adj="ded" data-id="${esc(e.id)}" value="${esc(r.adj.ded || '')}" placeholder="0" aria-label="Deduction for ${esc(e.name)}"></td><td class="n"><b>${fmt(r.net)}</b></td></tr>`;
+  }).join('');
+  return monthBar(`<button data-act="csv">Copy salary sheet</button>`) +
+    `<p class="note">Pay per day = monthly salary ÷ ${info.w} working days (weekly offs are paid inside the salary). Paid days = present + half days × ½ + paid leave. Absent and unmarked days are not paid. Each employee sees their own line in their app.</p>
+    <div class="scroll"><table><thead><tr><th>Employee</th><th class="n">Monthly salary</th><th class="n">Paid days</th><th class="n">Hours in office</th><th class="n">Per day</th><th class="n">Earned</th><th class="n">Bonus</th><th class="n">Deduction / advance</th><th class="n">Net pay</th></tr></thead>
+    <tbody>${rows}</tbody><tfoot><tr><td>Total</td><td class="n">${fmt(tot.g)}</td><td></td><td></td><td></td><td class="n">${fmt(tot.e)}</td><td class="n">${fmt(tot.b)}</td><td class="n">${fmt(tot.d)}</td><td class="n">${fmt(tot.n)}</td></tr></tfoot></table></div><div id="csvbox"></div>`;
+}
+function vStaff() {
+  const ed = S.editing ? S.emps[S.editing] : null;
+  return `<form class="card" id="empForm"><h2>${ed ? 'Edit ' + esc(ed.name) : 'Add an employee'}</h2><div class="grid">
+    <label>Full name<input name="name" required value="${esc(ed?.name)}"></label>
+    <label>Role<input name="role" value="${esc(ed?.role)}" placeholder="e.g. Cashier"></label>
+    <label>Monthly salary (${esc(S.set.cur)})<input name="salary" type="number" min="0" step="1" required value="${esc(ed?.salary)}"></label>
+    <label>Phone<input name="phone" type="tel" value="${esc(ed?.phone)}"></label>
+    <label>Joining date<input name="joined" type="date" value="${esc(ed?.joined)}"></label>
+    <div class="grp"><button class="pri">${ed ? 'Save changes' : 'Add employee'}</button>${ed ? '<button type="button" data-act="cancel">Cancel</button>' : ''}</div></div></form>
+    ${emps().length ? `<p class="note"><b>Giving an employee the app:</b> send them this website's address and their link code. They create an account in the app, enter the code, and are connected to their record.</p>
+    <div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th class="n">Monthly salary</th><th>Phone</th><th>App access</th><th></th></tr></thead><tbody>
+    ${emps().map(e => `<tr><td><b>${esc(e.name)}</b>${e.joined ? `<br><span class="sub" style="font-size:13px">Joined ${esc(e.joined)}</span>` : ''}</td><td>${esc(e.role || '—')}</td><td class="n">${fmt(+e.salary || 0)}</td><td>${esc(e.phone || '—')}</td>
+    <td>${e.uid ? `<span class="ok">Linked</span> <span class="sub" style="font-size:13px">${esc(e.linkedEmail || '')}</span> <button data-act="unlink" data-id="${esc(e.id)}">${S.ask === 'u' + e.id ? 'Confirm unlink' : 'Unlink'}</button>` : `Code <span class="code">${esc(e.code || '…')}</span>`}</td>
+    <td><button data-act="edit" data-id="${esc(e.id)}">Edit</button> <button data-act="del" data-id="${esc(e.id)}">${S.ask === 'd' + e.id ? 'Confirm remove' : 'Remove'}</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+function vNotices() {
+  const linked = emps().filter(e => e.uid);
+  return `<form class="card" id="noticeForm"><h2>Send a notice to your staff</h2><div style="display:grid;gap:12px">
+    <label>Title<input name="title" required maxlength="120" placeholder="e.g. Office closed on Monday"></label>
+    <label>Message<textarea name="body" maxlength="4000"></textarea></label>
+    <label class="chk"><input type="checkbox" name="imp">Mark as important</label><div><button class="pri">Send to all employees</button></div></div></form>
+    <p class="sub" style="margin-bottom:12px">Employees see notices at the top of their app, with new ones highlighted.</p>
+    ${S.notices.length ? S.notices.map(n => {
+      const seen = linked.filter(e => ((S.links[e.uid] || {}).seen || {})[n.id]);
+      return `<article class="ncard ${n.imp ? 'imp' : ''}"><h3>${n.imp ? '<span class="tag">Important</span> ' : ''}${esc(n.title)}</h3>${n.body ? `<p>${esc(n.body)}</p>` : ''}
+      <div class="meta"><span>${n.at ? n.at.toDate().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}</span>${linked.length ? `<span>Seen by ${seen.length} of ${linked.length}${seen.length && seen.length < linked.length ? ': ' + esc(seen.map(e => e.name).join(', ')) : ''}</span>` : ''}
+      <button data-act="delN" data-id="${esc(n.id)}">${S.ask === 'n' + n.id ? 'Confirm delete' : 'Delete'}</button></div></article>`;
+    }).join('') : '<p class="empty">No notices sent yet.</p>'}`;
+}
+function vSettings() {
+  const o = S.office || S.set.office || {};
+  return `<form class="card" id="setForm"><h2>Office location</h2>
+    <p class="sub" style="margin-bottom:12px">Employees can only check in when their phone's location is within this distance of the office. Stand inside your office and tap the button to use where you are now.</p>
+    <div class="grid"><label>Latitude<input name="lat" type="number" step="any" value="${esc(o.lat ?? '')}" required></label><label>Longitude<input name="lng" type="number" step="any" value="${esc(o.lng ?? '')}" required></label>
+    <button type="button" data-act="here">${S.busy === 'here' ? 'Finding you…' : 'Use my current location'}</button></div>
+    ${o.lat != null ? `<p style="margin:10px 0 0"><a href="https://www.google.com/maps?q=${+o.lat},${+o.lng}" target="_blank" rel="noopener">Check this spot on Google Maps</a></p>` : ''}
+    <div class="grid" style="margin-top:12px"><label>Allowed distance (metres)<input name="radius" type="number" min="30" max="5000" step="10" value="${esc(o.radius ?? 150)}"></label>
+    <label>Worst GPS accuracy allowed (metres)<input name="maxAcc" type="number" min="10" max="1000" step="10" value="${esc(o.maxAcc ?? 150)}"></label></div>
+    <h2 style="margin-top:24px">Pay and work rules</h2><div class="grid">
+    <label>Business name<input name="biz" value="${esc(S.set.biz)}"></label><label>Currency symbol<input name="cur" value="${esc(S.set.cur)}" maxlength="4"></label>
+    <label>Hours for a full day<input name="fullH" type="number" min="0.5" max="24" step="0.5" value="${S.set.fullH}"></label><label>Hours for a half day<input name="halfH" type="number" min="0" max="24" step="0.5" value="${S.set.halfH}"></label></div>
+    <p class="sub" style="margin:14px 0 6px">Weekly off days (paid, not counted as working days)</p>
+    <div class="days">${DAYN.map((n, i) => `<label><input type="checkbox" name="off" value="${i}" ${S.set.off.includes(i) ? 'checked' : ''}>${n}</label>`).join('')}</div>
+    <p style="margin-top:16px"><button class="pri">Save settings</button></p></form>`;
+}
+
+/* ---------- employee ---------- */
+function startEmployee() {
+  const uid = S.user.uid;
+  sub(doc(db, 'settings', 'main'), s => { if (s.exists()) S.set = normSet(s.data()); render(); });
+  sub(doc(db, 'links', uid), s => { S.me.link = s.exists() ? s.data() : null; markSeen(); render(); });
+  sub(doc(db, 'members', uid), s => { const id = s.exists() ? s.data().empId : null; if (id !== S.me.empId) { S.me.empId = id; watchMe(); } render(); });
+}
+function watchMe() {
+  stop(meSubs); S.me.emp = null; S.me.att = null; S.me.punches = []; const id = S.me.empId; if (!id) return;
+  sub(doc(db, 'employees', id), s => { S.me.emp = s.exists() ? { ...s.data(), id } : null; render(); }, meSubs);
+  sub(query(collection(db, 'notices'), orderBy('at', 'desc'), limit(50)), s => { S.notices = s.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id })); markSeen(); render(); }, meSubs);
+  watchMeMonth();
+}
+let meMonthSubs = [];
+function watchMeMonth() {
+  stop(meMonthSubs); const m = S.me.month, uid = S.user.uid; S.me.att = null; S.me.punches = [];
+  sub(doc(db, 'att', S.me.empId + '_' + m), s => { S.me.att = s.exists() ? s.data() : null; render(); }, meMonthSubs);
+  sub(query(collection(db, 'punches'), where('uid', '==', uid), where('month', '==', m)), s => { S.me.punches = s.docs.map(punchFrom); render(); }, meMonthSubs);
+}
+let seenBusy = false;
+async function markSeen() {
+  if (S.me.link === undefined || !S.me.empId || seenBusy) return;
+  const seen = { ...((S.me.link && S.me.link.seen) || {}) };
+  if (S.me.newIds === null && S.notices.length) S.me.newIds = new Set(S.notices.filter(n => !seen[n.id]).map(n => n.id));
+  const un = S.notices.filter(n => !seen[n.id]); if (!un.length) return;
+  un.forEach(n => { seen[n.id] = true; if (S.me.newIds) S.me.newIds.add(n.id); });
+  seenBusy = true; try { await setDoc(doc(db, 'links', S.user.uid), { seen }, { merge: true }); } catch (e) { console.error(e); } seenBusy = false;
+}
+async function punch(type) {
+  const o = S.set.office; if (S.busy) return;
+  if (!o) { S.geoMsg = 'Your employer has not set the office location yet.'; S.geoBad = true; return render(); }
+  if (!navigator.geolocation) { S.geoMsg = 'This phone or browser cannot share its location.'; S.geoBad = true; return render(); }
+  S.busy = type; S.geoMsg = 'Getting your location…'; S.geoBad = false; render();
+  let pos;
+  try { pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 })); }
+  catch (e) { S.busy = null; S.geoBad = true; S.geoMsg = e.code === 1 ? 'Location is blocked for this app. Allow location in your phone settings, then try again.' : 'Could not find your location. Turn on location (GPS) and try again.'; return render(); }
+  const { latitude: lat, longitude: lng, accuracy } = pos.coords, acc = Math.round(accuracy);
+  const dist = Math.round(haversine(lat, lng, o.lat, o.lng)), inside = dist <= o.radius && acc <= o.maxAcc;
+  if (type === 'in' && !inside) {
+    S.busy = null; S.geoBad = true;
+    S.geoMsg = acc > o.maxAcc ? `Your location isn't precise enough (±${acc} m). Turn on precise location, step near a window, and try again.` : `You're about ${fmtDist(dist)} from the office. Check-in only works within ${o.radius} m.`;
+    return render();
+  }
+  const now = new Date();
+  try {
+    await addDoc(collection(db, 'punches'), { uid: S.user.uid, empId: S.me.empId, type, at: serverTimestamp(), month: ymd(now).slice(0, 7), day: ymd(now).slice(8), lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc, dist, inside });
+    S.geoBad = false; S.geoMsg = type === 'in' ? `Checked in · ${fmtDist(dist)} from the office` : (inside ? 'Checked out' : `Checked out ${fmtDist(dist)} away from the office`);
+  } catch (e) { console.error(e); S.geoBad = true; S.geoMsg = e.code === 'permission-denied' ? 'The server refused the check-in. Make sure you are at the office.' : 'Could not save. Check your internet and try again.'; }
+  S.busy = null; render();
+}
+function vMe() {
+  if (S.me.empId === undefined) return '<p class="sub">Loading…</p>';
+  if (!S.me.empId) {
+    const l = S.me.link;
+    return `<form class="card" id="linkForm" style="max-width:560px"><h2>Connect to your employee record</h2>
+      <p class="sub" style="margin-bottom:12px">${l && l.code ? `You entered code <span class="code">${esc(l.code)}</span>. You'll be connected as soon as your employer opens their app. If the code was wrong, enter it again.` : 'Enter the 6-character link code your employer gave you.'}</p>
+      <div class="grid"><label>Link code<input name="code" maxlength="6" autocomplete="off" style="text-transform:uppercase" required></label><button class="pri">Connect</button></div></form>`;
+  }
+  const now = new Date(), td = ymd(now), dd = td.slice(8), curM = td.slice(0, 7), m = S.me.month, e = S.me.emp;
+  const sbd = sessions(S.me.punches), ses = m === curM ? (sbd[dd] || []) : [], open = isOpen(ses);
+  let h = '';
+  if (m === curM) {
+    h += `<section class="clock"><div><p class="sub">${now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+      <p class="big">${open ? 'In office since ' + hm(ses[ses.length - 1].i) : ses.length ? 'Checked out' : 'Not checked in yet'}</p>
+      <p style="margin:0">Time today: <b>${dur(sumMs(ses, true))}</b></p>
+      ${ses.length ? `<ul class="ses">${ses.map(s => `<li>${hm(s.i)} – ${s.o ? hm(s.o) : 'now'}</li>`).join('')}</ul>` : ''}
+      ${S.geoMsg ? `<p class="msg" role="status">${S.geoBad ? '⚠ ' : ''}${esc(S.geoMsg)}</p>` : ''}</div>
+      <button data-act="${open ? 'out' : 'in'}" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Locating…' : open ? 'Check out' : 'Check in'}</button></section>`;
+    const stale = Object.keys(sbd).filter(k => k < dd && isOpen(sbd[k]));
+    if (stale.length) h += `<p class="note warn">You didn't check out on ${stale.map(Number).join(', ')} ${monthName(m).split(' ')[0]}. Ask your employer to correct ${stale.length > 1 ? 'those days' : 'that day'}.</p>`;
+  }
+  if (S.notices.length) {
+    const nw = S.me.newIds || new Set(), list = S.notices.slice(0, S.showAllN ? 50 : 3);
+    h += `<section style="margin-bottom:20px"><div class="bar" style="margin-bottom:10px"><h2>Notices${nw.size ? `<span class="badge">${nw.size} new</span>` : ''}</h2>${S.notices.length > 3 ? `<button data-act="allN">${S.showAllN ? 'Show fewer' : 'Show all ' + S.notices.length}</button>` : ''}</div>
+      ${list.map(n => `<article class="ncard ${n.imp ? 'imp' : ''} ${nw.has(n.id) ? 'new' : ''}"><h3>${n.imp ? '<span class="tag">Important</span> ' : ''}${esc(n.title)}</h3>${n.body ? `<p>${esc(n.body)}</p>` : ''}<div class="meta">${n.at ? n.at.toDate().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}${nw.has(n.id) ? ' · new' : ''}</div></article>`).join('')}</section>`;
+  }
+  if (!e) return h + '<p class="sub">Loading your record…</p>';
+  const r = calc(e, S.me.att, sbd, m), [y, mo] = m.split('-').map(Number), first = new Date(y, mo - 1, 1).getDay(), cur = S.set.cur;
+  h += `<div class="bar"><h2>${esc(e.name)}${e.role ? ` <span class="sub" style="font:500 16px Inter,sans-serif">· ${esc(e.role)}</span>` : ''}</h2>
+    <div class="grp"><button data-act="meMon" data-v="-1" aria-label="Previous month">‹</button><b>${monthName(m)}</b><button data-act="meMon" data-v="1" aria-label="Next month" ${m >= curM ? 'disabled' : ''}>›</button></div></div>
+    <div class="stats"><div><b>${r.c.P}</b><span>Present</span></div><div><b>${r.c.H}</b><span>Half days</span></div><div><b>${r.c.L}</b><span>Paid leave</span></div><div><b>${r.c.A}</b><span>Absent</span></div><div><b>${dur(r.ms)}</b><span>Time in office</span></div><div><b>${fmt(r.net, cur)}</b><span>${m === curM ? 'Salary so far' : 'Salary'}</span></div></div>
+    <div class="cal">${DAYN.map(x => `<div class="h">${x[0]}</div>`).join('')}${'<div class="d x"></div>'.repeat(first)}
+    ${r.marks.map(x => `<div class="d ${x.mk}" title="${x.mk ? MK[x.mk] : 'Not marked'}"><b>${x.d}</b><small>${x.mk ? MK[x.mk].split(' ')[0] : ''}${x.h ? ' ' + dur(x.h) : ''}</small></div>`).join('')}</div>
+    <div class="card"><h2>Salary for ${monthName(m).split(' ')[0]}</h2><table class="payt"><tbody>
+    <tr><td>Monthly salary</td><td class="n">${fmt(e.salary, cur)}</td></tr><tr><td>Pay per working day (${r.w} working days)</td><td class="n">${fmt(r.rate, cur)}</td></tr>
+    <tr><td>Paid days (present + half days × ½ + paid leave)</td><td class="n">${r.paid}</td></tr><tr><td>Earned</td><td class="n">${fmt(r.earned, cur)}</td></tr>
+    ${r.adj.bonus ? `<tr><td>Bonus</td><td class="n">+ ${fmt(r.adj.bonus, cur)}</td></tr>` : ''}${r.adj.ded ? `<tr><td>Deduction / advance</td><td class="n">− ${fmt(r.adj.ded, cur)}</td></tr>` : ''}
+    </tbody><tfoot><tr><td>Net pay</td><td class="n">${fmt(r.net, cur)}</td></tr></tfoot></table>
+    <p class="sub" style="margin-top:12px;font-size:14px">Days are marked from your check-ins (${S.set.fullH}h or more = present, ${S.set.halfH}h or more = half day). Your employer can correct any day. Absent and unmarked days are not paid.</p></div>`;
+  return h;
+}
+
+/* ---------- auth ---------- */
+function vAuth() {
+  const md = S.authMode;
+  return `<div class="auth"><div class="tabs2"><button data-act="amode" data-v="in" aria-pressed="${md === 'in'}">Sign in</button><button data-act="amode" data-v="up" aria-pressed="${md === 'up'}">Create account</button></div>
+    <form id="authForm">${md === 'up' ? '<label>Your full name<input name="name" required autocomplete="name"></label>' : ''}
+    <label>Email<input name="email" type="email" required autocomplete="email"></label>
+    ${md !== 'reset' ? `<label>Password${md === 'up' ? ' (at least 6 characters)' : ''}<input name="pw" type="password" required minlength="6" autocomplete="${md === 'up' ? 'new-password' : 'current-password'}"></label>` : ''}
+    <button class="pri">${md === 'in' ? 'Sign in' : md === 'up' ? 'Create account' : 'Send reset link'}</button>
+    ${md === 'in' ? '<p class="sub"><button type="button" class="link" data-act="amode" data-v="reset">Forgot password?</button></p>' : ''}
+    ${md === 'reset' ? '<p class="sub"><button type="button" class="link" data-act="amode" data-v="in">Back to sign in</button></p>' : ''}
+    <p class="sub" id="authErr" role="alert"></p></form></div>`;
+}
+function vVerify() {
+  return `<div class="auth"><h2>Verify your email</h2><p>We sent a link to <b>${esc(S.user.email)}</b>. Open it, then come back and tap the button. This proves you are the owner.</p>
+    <div class="grp"><button class="pri" data-act="verified">I've verified</button><button data-act="resend">Send the email again</button></div></div>`;
+}
+const authMsg = c => ({ 'auth/invalid-credential': 'Wrong email or password.', 'auth/wrong-password': 'Wrong email or password.', 'auth/user-not-found': 'No account with that email.', 'auth/email-already-in-use': 'That email already has an account. Sign in instead.', 'auth/weak-password': 'Use a password of at least 6 characters.', 'auth/invalid-email': 'That email address looks wrong.', 'auth/too-many-requests': 'Too many tries. Wait a minute and try again.', 'auth/network-request-failed': 'No internet connection.' }[c] || 'Something went wrong. Try again.');
+
+/* ---------- render ---------- */
+function render() {
+  const u = S.user, owner = S.owner && u && u.emailVerified;
+  $('#who').textContent = u ? u.email : ''; $('#signout').hidden = !u;
+  $('#nav').hidden = !owner;
+  document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + S.view));
+  $('#title').textContent = S.set.biz ? S.set.biz : (u && !S.owner ? 'My attendance' : 'Attendance & payroll');
+  $('#status').textContent = !u ? 'Sign in to continue' : owner ? `${emps().length} employees` : S.owner ? 'Owner account' : 'Your attendance, check-ins and salary';
+  const f = document.activeElement && document.activeElement.id;
+  let html;
+  if (S.user === undefined) html = '<p class="sub">Loading…</p>';
+  else if (!u) html = vAuth();
+  else if (S.owner && !u.emailVerified) html = vVerify();
+  else if (!S.owner) html = vMe();
+  else if (!S.loaded) html = '<p class="sub">Loading…</p>';
+  else if (!emps().length && !['staff', 'settings', 'notices'].includes(S.view)) html = `<div class="empty"><h2>No employees yet</h2><p>Set your office location, then add your staff and their monthly salary.</p><p class="grp" style="justify-content:center"><a href="#settings"><button class="pri">Office location</button></a><a href="#staff"><button>Add employees</button></a></p></div>`;
+  else html = ({ register: vRegister, salary: vSalary, staff: vStaff, notices: vNotices, settings: vSettings })[S.view]?.() || vMark();
+  $('#main').innerHTML = html;
+  if (f && !['date', 'month'].includes(f) && document.getElementById(f)) document.getElementById(f).focus();
+}
+
+/* ---------- events ---------- */
+function setDate(ds) { const old = month(); S.date = ds; if (month() !== old && S.owner) watchMonth(); render(); }
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = b.dataset.id, e = S.emps[id];
+  if (a === 'amode') { S.authMode = b.dataset.v; render(); }
+  else if (a === 'verified') { await S.user.reload(); await S.user.getIdToken(true); if (S.user.emailVerified) { startOwner(); render(); } else toast('Not verified yet. Open the link in the email first.'); }
+  else if (a === 'resend') { try { await sendEmailVerification(S.user); toast('Sent. Check your inbox and spam folder.'); } catch (err) { toast(authMsg(err.code)); } }
+  else if (a === 'in' || a === 'out') punch(a);
+  else if (a === 'meMon') { S.me.month = shiftMonth(S.me.month, +b.dataset.v); watchMeMonth(); render(); }
+  else if (a === 'allN') { S.showAllN = !S.showAllN; render(); }
+  else if (a === 'day') { const d = new Date(S.date + 'T00:00'); d.setDate(d.getDate() + +b.dataset.v); setDate(ymd(d)); }
+  else if (a === 'today') setDate(ymd(new Date()));
+  else if (a === 'mon') { const nm = shiftMonth(month(), +b.dataset.v); const [y, mo] = nm.split('-').map(Number); setDate(nm + '-' + pad(Math.min(+S.date.slice(8), new Date(y, mo, 0).getDate()))); }
+  else if (a === 'mark' && e) { const day = S.date.slice(8), cur = ((S.att[id] || {}).days || {})[day]; setMark(e, day, cur === b.dataset.v ? '' : b.dataset.v); }
+  else if (a === 'cyc' && e) { const cur = ((S.att[id] || {}).days || {})[b.dataset.d] || ''; setMark(e, b.dataset.d, CYCLE[(CYCLE.indexOf(cur) + 1) % CYCLE.length]); }
+  else if (a === 'allP') {
+    const m = month(), day = S.date.slice(8), bt = writeBatch(db); let n = 0;
+    for (const x of emps()) if (!((S.att[x.id] || {}).days || {})[day]) { bt.set(doc(db, 'att', x.id + '_' + m), { empId: x.id, uid: x.uid || '', month: m, days: { [day]: 'P' } }, { merge: true }); n++; }
+    if (n) bt.commit().then(() => toast('Marked ' + n + ' present.')).catch(fail);
+  }
+  else if (a === 'edit') { S.editing = id; S.ask = null; render(); scrollTo({ top: 0 }); }
+  else if (a === 'cancel') { S.editing = null; render(); }
+  else if (a === 'del' && e) {
+    if (S.ask !== 'd' + id) { S.ask = 'd' + id; return render(); } S.ask = null;
+    try { const bt = writeBatch(db); bt.delete(doc(db, 'employees', id)); if (e.uid) { bt.delete(doc(db, 'members', e.uid)); bt.delete(doc(db, 'links', e.uid)); } await bt.commit(); toast('Employee removed.'); } catch (err) { fail(err); }
+  }
+  else if (a === 'unlink' && e) {
+    if (S.ask !== 'u' + id) { S.ask = 'u' + id; return render(); } S.ask = null;
+    try { const bt = writeBatch(db); bt.set(doc(db, 'employees', id), { uid: '', linkedEmail: '', linkedName: '', code: newCode() }, { merge: true }); bt.delete(doc(db, 'members', e.uid)); bt.delete(doc(db, 'links', e.uid)); await bt.commit(); toast('Unlinked. They need the new code to connect again.'); } catch (err) { fail(err); }
+  }
+  else if (a === 'delN') { if (S.ask !== 'n' + id) { S.ask = 'n' + id; return render(); } S.ask = null; deleteDoc(doc(db, 'notices', id)).then(() => toast('Notice deleted.')).catch(fail); }
+  else if (a === 'here') {
+    if (!navigator.geolocation) return toast('This browser cannot share its location.');
+    S.busy = 'here'; render();
+    navigator.geolocation.getCurrentPosition(p => {
+      S.busy = null; const f = $('#setForm'); S.office = { ...(S.set.office || {}), lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6) }; f.lat.value = S.office.lat; f.lng.value = S.office.lng;
+      toast(`Location found (±${Math.round(p.coords.accuracy)} m). Tap Save settings to keep it.`); $('button[data-act=here]').textContent = 'Use my current location';
+    }, err => { S.busy = null; render(); toast(err.code === 1 ? 'Location is blocked. Allow it in your browser settings.' : 'Could not find your location.'); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  }
+  else if (a === 'csv') {
+    const m = month(), rows = [['Employee', 'Role', 'Monthly salary', 'Present', 'Half days', 'Paid leave', 'Absent', 'Paid days', 'Working days', 'Hours in office', 'Per day', 'Earned', 'Bonus', 'Deduction', 'Net pay']];
+    emps().forEach(x => { const r = calc(x, S.att[x.id], empSessions(x), m); rows.push([x.name, x.role || '', +x.salary || 0, r.c.P, r.c.H, r.c.L, r.c.A, r.paid, r.w, (r.ms / 36e5).toFixed(2), r.rate.toFixed(2), r.earned.toFixed(2), +r.adj.bonus || 0, +r.adj.ded || 0, r.net.toFixed(2)]); });
+    const csv = rows.map(r => r.map(x => /[",\n]/.test(String(x)) ? '"' + String(x).replace(/"/g, '""') + '"' : x).join(',')).join('\n');
+    const show = () => { $('#csvbox').innerHTML = '<p class="sub">Copy this and paste it into Excel or Google Sheets:</p><textarea readonly id="csvta" style="font:13px ui-monospace,monospace;min-height:140px"></textarea>'; $('#csvta').value = csv; $('#csvta').select(); };
+    navigator.clipboard ? navigator.clipboard.writeText(csv).then(() => toast('Salary sheet copied. Paste it into Excel or Sheets.'), show) : show();
+  }
+});
+document.addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.id === 'date' && t.value) setDate(t.value);
+  else if (t.id === 'month' && t.value) setDate(t.value + '-01');
+  else if (t.dataset.adj) { const e = S.emps[t.dataset.id], m = month(), v = Math.max(0, +t.value || 0); if (e) setDoc(doc(db, 'att', e.id + '_' + m), { empId: e.id, uid: e.uid || '', month: m, adj: { [t.dataset.adj]: v || deleteField() } }, { merge: true }).catch(fail); }
+});
+document.addEventListener('submit', async ev => {
+  ev.preventDefault(); const f = ev.target, fd = new FormData(f);
+  if (f.id === 'authForm') {
+    const email = String(fd.get('email') || '').trim(), pw = String(fd.get('pw') || ''), err = $('#authErr'); err.textContent = '';
+    try {
+      if (S.authMode === 'in') await signInWithEmailAndPassword(auth, email, pw);
+      else if (S.authMode === 'reset') { await sendPasswordResetEmail(auth, email); err.textContent = 'Reset link sent. Check your email.'; }
+      else { const c = await createUserWithEmailAndPassword(auth, email, pw); await updateProfile(c.user, { displayName: String(fd.get('name') || '').trim() }); if (email.toLowerCase() === OWNER_EMAIL.toLowerCase()) await sendEmailVerification(c.user); render(); }
+    } catch (e) { err.textContent = authMsg(e.code); }
+  } else if (f.id === 'empForm') {
+    const name = String(fd.get('name') || '').trim(); if (!name) return;
+    const id = S.editing || doc(collection(db, 'employees')).id, old = S.emps[id] || {};
+    const data = { name, role: String(fd.get('role') || '').trim(), salary: Math.max(0, +fd.get('salary') || 0), phone: String(fd.get('phone') || '').trim(), joined: String(fd.get('joined') || ''), code: old.code || newCode(), uid: old.uid || '' };
+    try { await setDoc(doc(db, 'employees', id), data, { merge: true }); toast(S.editing ? 'Saved.' : name + ' added. Their link code is ' + data.code + '.'); S.editing = null; render(); } catch (e) { fail(e); }
+  } else if (f.id === 'setForm') {
+    const lat = +fd.get('lat'), lng = +fd.get('lng'), radius = Math.max(30, +fd.get('radius') || 150), maxAcc = Math.max(10, +fd.get('maxAcc') || 150);
+    if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return toast('Enter a valid latitude and longitude.');
+    const dLat = radius / 111320, dLng = radius / (111320 * Math.max(0.01, Math.cos(lat * Math.PI / 180)));
+    const fullH = Math.max(0.5, +fd.get('fullH') || 6), halfH = Math.min(fullH, Math.max(0, +fd.get('halfH') || 0));
+    const data = { biz: String(fd.get('biz') || '').trim(), cur: String(fd.get('cur') || '₹').trim() || '₹', off: fd.getAll('off').map(Number), fullH, halfH, office: { lat, lng, radius, maxAcc, dLat, dLng } };
+    try { await setDoc(doc(db, 'settings', 'main'), data); S.office = null; toast('Settings saved.'); } catch (e) { fail(e); }
+  } else if (f.id === 'noticeForm') {
+    const title = String(fd.get('title') || '').trim(); if (!title) return;
+    try { await addDoc(collection(db, 'notices'), { title, body: String(fd.get('body') || '').trim(), imp: !!fd.get('imp'), at: serverTimestamp() }); f.reset(); toast('Notice sent.'); } catch (e) { fail(e); }
+  } else if (f.id === 'linkForm') {
+    const code = String(fd.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length !== 6) return toast('The code has 6 letters and numbers.');
+    try { await setDoc(doc(db, 'links', S.user.uid), { code, at: serverTimestamp(), name: S.user.displayName || '', email: S.user.email || '' }, { merge: true }); toast('Code sent. You\'ll be connected when your employer opens their app.'); } catch (e) { fail(e); }
+  }
+});
+$('#signout').addEventListener('click', () => signOut(auth));
+function route() { const h = location.hash.slice(1); S.view = ['mark', 'register', 'salary', 'staff', 'notices', 'settings'].includes(h) ? h : 'mark'; S.editing = null; S.ask = null; render(); }
+addEventListener('hashchange', route);
+setInterval(() => { if (!document.activeElement || !document.activeElement.matches('input,textarea,select')) render(); }, 60000);
+
+/* ---------- install button (Android / desktop Chrome) ---------- */
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#install').style.display = 'inline-flex'; });
+$('#install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#install').style.display = 'none'; });
+
+/* ---------- start ---------- */
+S.user = undefined; route();
+onAuthStateChanged(auth, u => {
+  stop(subs); stop(monthSubs); stop(meSubs); stop(meMonthSubs);
+  S.user = u; S.owner = !!(u && u.email && u.email.toLowerCase() === OWNER_EMAIL.toLowerCase());
+  S.loaded = false; S.emps = {}; S.att = {}; S.punches = []; S.links = {}; S.notices = [];
+  S.me = { link: undefined, empId: undefined, emp: null, att: null, punches: [], month: ymd(new Date()).slice(0, 7), newIds: null };
+  if (u && S.owner && u.emailVerified) startOwner(); else if (u && !S.owner) startEmployee();
+  render();
+});

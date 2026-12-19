@@ -1,0 +1,89 @@
+# Attendance & Payroll: setup guide
+
+An installable phone app for your staff:
+
+- **Check-in that checks location:** employees can only check in within a set distance of the office.
+- **Server time:** check-in times come from the server, not the phone's clock.
+- **Employees see only their own records:** their attendance, hours and salary.
+- **Owner tools:** a daily roll, monthly register, salary sheet and notices.
+
+It runs on two free services:
+
+- **Firebase** (from Google) stores the data and handles sign-in.
+- **GitHub Pages** puts the app online at a web address.
+
+The setup takes about 20 minutes.
+
+---
+
+## Step 1: Create the Firebase project
+
+1. Go to <https://console.firebase.google.com> and sign in with a Google account.
+2. Click **Create a project**. Name it (for example `staff-attendance`) and click through; Google Analytics is not needed.
+3. **Turn on sign-in.**
+   1. In the left menu, choose **Build → Authentication → Get started**.
+   2. Under **Sign-in method**, choose **Email/Password**, switch on the first toggle and click **Save**.
+4. **Create the database.**
+   1. In the left menu, choose **Build → Firestore Database → Create database**.
+   2. Pick a location near you (for India: `asia-south1 (Mumbai)`). This can't be changed later.
+   3. Choose **Start in production mode** and click **Create**.
+5. **Add the security rules.**
+   1. In Firestore, open the **Rules** tab.
+   2. Delete everything in the box and paste in the whole of `firestore.rules` from this project.
+   3. Replace `owner@example.com` with the owner's email address, in lowercase.
+   4. Click **Publish**.
+6. **Register the web app.**
+   1. Click the ⚙ gear next to *Project Overview* and choose **Project settings**.
+   2. Under *Your apps*, click the **</>** (Web) icon, enter a nickname and click **Register app**. Do not tick Firebase Hosting.
+   3. You'll see a block of code containing `const firebaseConfig = { apiKey: ..., ... }`. Copy those values into `config.js`. These values are not secret.
+7. In `config.js`, set `OWNER_EMAIL` to the same email you put in the rules, in lowercase.
+
+## Step 2: Put the app online (GitHub Pages)
+
+1. In the GitHub repository, go to **Settings → Pages**.
+2. Under *Build and deployment*, set **Source: Deploy from a branch**, **Branch: main**, folder **/ (root)**, and click **Save**.
+3. After a minute or two the page shows your address, for example `https://yourname.github.io/staff-attendance/`.
+4. **Allow sign-in from that address.**
+   1. In Firebase, go to **Authentication → Settings → Authorized domains → Add domain**.
+   2. Enter `yourname.github.io` (just the domain, without `https://` or the folder).
+
+GitHub Pages is free only for **public** repositories. The code contains no passwords or secret keys, so it's safe to share. All the data stays in Firebase, protected by the rules.
+
+## Step 3: First use (owner)
+
+1. Open the app's address on your phone or computer.
+2. Choose **Create account** and use the owner email.
+3. Open the verification email Firebase sends you, click the link, then tap **I've verified** in the app.
+4. **Set the office location.** Stand inside your office, open **Settings** and tap **Use my current location**.
+   - **Allowed distance:** start with 150 m.
+   - **Worst GPS accuracy allowed:** start with 150 m.
+   - Tap **Save settings**.
+5. Open **Employees** and add your staff with their monthly salary. Each person gets a 6-character link code.
+
+## Step 4: Each employee
+
+1. Send them the app's address and their link code.
+2. They open the address on their phone and install it to the home screen:
+   - **iPhone:** in Safari, tap **Share → Add to Home Screen**.
+   - **Android:** in Chrome, tap **⋮ → Install app**.
+3. In the app they tap **Create account** with their own email, enter the link code, and allow location when asked.
+4. They're connected the next time you open your owner app (it links them automatically).
+
+---
+
+## How check-in is verified
+
+- **Location:** the phone's GPS position must be within the allowed distance of the office, with good accuracy. The Firebase rules check this on the server too, so editing the app can't get around it.
+- **Time:** check-in time is the server's clock, so changing the phone's time has no effect.
+- **Check-out:** this works from anywhere, so people who forget can still check out. Check-outs away from the office are flagged in red on your **Today** screen.
+- **Hours become marks automatically:** 6 hours or more is present and 3 hours or more is a half day. You can change both in Settings. Any mark you set yourself always wins.
+
+**Limits to know:**
+
+- The app checks location **when they tap Check in or Check out**. A web app can't track phones in the background, so it can't tell if someone leaves mid-day without checking out. That would need a native app from the App Store or Play Store.
+- Determined people can fake GPS with special "mock location" apps, mostly on Android. The hour totals and the check-out location flags help you spot anything odd.
+- Phones indoors sometimes report rough locations. If staff get "not precise enough" messages inside the office, raise **Worst GPS accuracy allowed** a little (for example to 200 m).
+
+## Costs
+
+Firebase's free plan (Spark) covers a small business easily: 50,000 reads and 20,000 writes a day. You won't be charged unless you upgrade the plan yourself.

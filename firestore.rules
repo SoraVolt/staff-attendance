@@ -1,0 +1,79 @@
+rules_version = '2';
+
+// Security rules for the Attendance & Payroll app.
+// BEFORE PUBLISHING: replace owner@example.com below with the owner's email, in lowercase.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+
+    // The owner is the one email below, and only after it has been verified.
+    function isOwner() {
+      return signedIn()
+        && request.auth.token.email == 'owner@example.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function memberDoc() { return /databases/$(database)/documents/members/$(request.auth.uid); }
+    function isMember() { return signedIn() && exists(memberDoc()); }
+    function myEmpId() { return get(memberDoc()).data.empId; }
+
+    // A check-in must be inside the office box the owner saved, with good GPS accuracy.
+    function inOffice(d) {
+      let o = get(/databases/$(database)/documents/settings/main).data.get('office', null);
+      return o != null
+        && d.lat is number && d.lng is number && d.acc is number
+        && math.abs(d.lat - o.lat) <= o.dLat
+        && math.abs(d.lng - o.lng) <= o.dLng
+        && d.acc <= o.maxAcc;
+    }
+
+    match /settings/{id} {
+      allow read: if signedIn();
+      allow write: if isOwner();
+    }
+
+    match /employees/{empId} {
+      allow read: if isOwner() || (signedIn() && (resource == null || resource.data.uid == request.auth.uid));
+      allow write: if isOwner();
+    }
+
+    // Each person's own link request (code), and which notices they have seen.
+    match /links/{uid} {
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['code', 'at', 'name', 'email', 'seen']);
+      allow delete: if isOwner();
+    }
+
+    // Which employee record an account belongs to. Only the owner sets this.
+    match /members/{uid} {
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+      allow write: if isOwner();
+    }
+
+    // Attendance marks, bonus and deductions: one document per employee per month.
+    match /att/{id} {
+      allow read: if isOwner() || (signedIn() && (resource == null || resource.data.uid == request.auth.uid));
+      allow write: if isOwner();
+    }
+
+    // Check-ins and check-outs. The time is the server's clock, never the phone's.
+    match /punches/{id} {
+      allow read: if isOwner() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['uid', 'empId', 'type', 'at', 'month', 'day', 'lat', 'lng', 'acc', 'dist', 'inside'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.empId == myEmpId()
+        && request.resource.data.at == request.time
+        && request.resource.data.type in ['in', 'out']
+        && (request.resource.data.type == 'out' || inOffice(request.resource.data));
+      allow update, delete: if isOwner();
+    }
+
+    match /notices/{id} {
+      allow read: if isOwner() || isMember();
+      allow write: if isOwner();
+    }
+  }
+}
