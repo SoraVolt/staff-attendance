@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Security rules for the Attendance & Payroll app.
-// BEFORE PUBLISHING: replace owner@example.com below with the owner's email, in lowercase.
+// The owner email below must match OWNER_EMAIL in config.js.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -10,7 +10,7 @@ service cloud.firestore {
     // The owner is the one email below, and only after it has been verified.
     function isOwner() {
       return signedIn()
-        && request.auth.token.email == 'owner@example.com'
+        && request.auth.token.email == 'owner-email-removed'
         && request.auth.token.email_verified == true;
     }
 

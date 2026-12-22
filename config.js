@@ -11,7 +11,7 @@ export const firebaseConfig = {
 };
 
 // 2. The owner's email, in lowercase. It must match the email in firestore.rules.
-export const OWNER_EMAIL = "owner@example.com";
+export const OWNER_EMAIL = "owner-email-removed";
 
 // Used only for local testing with the Firebase emulator. Leave false.
 export const USE_EMULATOR = false;
