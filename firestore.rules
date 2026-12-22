@@ -38,8 +38,26 @@ service cloud.firestore {
         || (exists(pass) && get(pass).data.at > request.time - duration.value(120, 's'));
     }
 
+    // Check-in verification switches the owner set: office code, owner confirmation,
+    // and the email of the account that shows the office code on a screen at the office.
+    function verify() { return get(/databases/$(database)/documents/settings/main).data.get('verify', {}); }
+    function isScreen() {
+      return signedIn() && request.auth.token.email_verified == true
+        && verify().get('screen', '') != ''
+        && request.auth.token.email == verify().get('screen', '');
+    }
+    // With the office code switched on, a check-in must carry the code shown on the office
+    // screen right now (or the one just before it), and the screen must still be running.
+    function codeOk(d) {
+      let oc = /databases/$(database)/documents/officecode/current;
+      return verify().get('code', false) != true
+        || (exists(oc) && get(oc).data.at > request.time - duration.value(90, 's')
+          && d.get('oc', '') is string && d.get('oc', '').size() == 6
+          && (d.get('oc', '') == get(oc).data.code || d.get('oc', '') == get(oc).data.prev));
+    }
+
     match /settings/{id} {
-      allow read: if isOwner() || isMember();
+      allow read: if isOwner() || isMember() || isScreen();
       allow write: if isOwner();
     }
 
@@ -86,13 +104,27 @@ service cloud.firestore {
     match /punches/{id} {
       allow read: if isOwner() || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if isMember()
-        && request.resource.data.keys().hasOnly(['uid', 'empId', 'type', 'at', 'month', 'day', 'lat', 'lng', 'acc', 'dist', 'inside'])
+        && request.resource.data.keys().hasOnly(['uid', 'empId', 'type', 'at', 'month', 'day', 'lat', 'lng', 'acc', 'dist', 'inside', 'oc', 'needOk'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.empId == myEmpId()
         && request.resource.data.at == request.time
         && request.resource.data.type in ['in', 'out']
-        && (request.resource.data.type == 'out' || (inOffice(request.resource.data) && netOk()));
+        && (request.resource.data.type == 'out'
+          || (inOffice(request.resource.data) && netOk() && codeOk(request.resource.data)))
+        // With confirmation switched on, a check-in waits until the owner confirms it.
+        && (request.resource.data.type == 'out' || verify().get('confirm', false) != true
+          || request.resource.data.get('needOk', false) == true);
       allow update, delete: if isOwner();
+    }
+
+    // The code shown on the office screen. Employees can never read it.
+    match /officecode/{id} {
+      allow read: if isOwner() || isScreen();
+      allow write: if (isOwner() || isScreen()) && id == 'current'
+        && request.resource.data.keys().hasOnly(['code', 'prev', 'at'])
+        && request.resource.data.code is string && request.resource.data.code.size() == 6
+        && request.resource.data.prev is string
+        && request.resource.data.at == request.time;
     }
 
     // Office internet passes. Only the server writes these.

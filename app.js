@@ -2,7 +2,7 @@ import { firebaseConfig, OWNER_EMAIL, USE_EMULATOR, NET_CHECK } from './config.j
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
-import { getFirestore, doc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFirestore, doc, getDoc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -36,7 +36,7 @@ if (USE_EMULATOR) { connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disable
 /* ---------- state ---------- */
 const S = {
   user: null, owner: false, loaded: false, view: 'mark', date: ymd(new Date()), authMode: 'in',
-  set: { biz: '', cur: '₹', off: [0], fullH: 6, halfH: 3, office: null, net: { on: false, ips: [] } },
+  set: { biz: '', cur: '₹', off: [0], fullH: 6, halfH: 3, office: null, net: { on: false, ips: [] }, verify: { code: false, confirm: false, screen: '' } },
   emps: {}, att: {}, punches: [], links: {}, notices: [],
   me: { link: undefined, empId: undefined, emp: null, att: null, punches: [], month: ymd(new Date()).slice(0, 7), newIds: null },
   busy: null, geoMsg: '', geoBad: false, office: null
@@ -48,7 +48,8 @@ const fmt = (v, cur) => { cur = cur || S.set.cur; return cur + '\u00a0' + Math.r
 function fail(e) { console.error(e); toast(e && e.code === 'permission-denied' ? 'Not allowed: the server refused this change.' : 'Could not save. Check your connection and try again.'); }
 function sub(ref, fn, list = subs) { list.push(onSnapshot(ref, fn, e => { console.error(e); if (e.code === 'permission-denied') toast('Access refused for some records.'); })); }
 function stop(list) { list.splice(0).forEach(u => u()); }
-function normSet(d) { return { biz: d.biz || '', cur: d.cur || '₹', off: Array.isArray(d.off) ? d.off.map(Number) : [0], fullH: +d.fullH || 6, halfH: d.halfH != null ? +d.halfH : 3, office: d.office || null, net: { on: !!(d.net && d.net.on), ips: (d.net && Array.isArray(d.net.ips)) ? d.net.ips : [] } }; }
+function normSet(d) { return { biz: d.biz || '', cur: d.cur || '₹', off: Array.isArray(d.off) ? d.off.map(Number) : [0], fullH: +d.fullH || 6, halfH: d.halfH != null ? +d.halfH : 3, office: d.office || null, net: { on: !!(d.net && d.net.on), ips: (d.net && Array.isArray(d.net.ips)) ? d.net.ips : [] }, verify: { code: !!(d.verify && d.verify.code), confirm: !!(d.verify && d.verify.confirm), screen: (d.verify && typeof d.verify.screen === 'string') ? d.verify.screen : '' } }; }
+const rand6 = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0');
 // Asks the server which internet connection this phone is on, and whether it is the office's.
 async function checkNet() { const r = await httpsCallable(fns, 'checkNet')(); return r.data; }
 // The day and month are worked out from the server's time, never from what the phone sent.
@@ -62,10 +63,16 @@ function monthInfo(m) {
   return { n, w, days };
 }
 // Pair check-ins and check-outs into sessions, grouped by day of month.
-function sessions(punches) {
+// A check-in that needs the owner's confirmation counts only once confirmed; a rejected one never.
+// withPending also returns unconfirmed sessions (marked wait) for showing, not for counting.
+function sessions(punches, withPending) {
   const days = {}; let open = null;
   for (const p of [...punches].sort((a, b) => a.at - b.at)) {
-    if (p.type === 'in') { open = { i: p.at, o: 0, pin: p, pout: null }; (days[p.day] || (days[p.day] = [])).push(open); }
+    if (p.type === 'in') {
+      const wait = !!p.needOk && p.ok !== true;
+      if (p.ok === false || (wait && !withPending)) { open = null; continue; }
+      open = { i: p.at, o: 0, pin: p, pout: null, wait }; (days[p.day] || (days[p.day] = [])).push(open);
+    }
     else if (open) { open.o = p.at; open.pout = p; open = null; }
   }
   return days;
@@ -143,18 +150,20 @@ function vMark() {
   const list = emps(), m = month(), day = S.date.slice(8), d = new Date(S.date + 'T00:00'), isToday = S.date === ymd(new Date());
   const isOff = S.set.off.includes(d.getDay()); const c = { P: 0, H: 0, L: 0, A: 0 }; let inNow = 0;
   const rows = list.map(e => {
-    const ses = empSessions(e)[day] || [], man = ((S.att[e.id] || {}).days || {})[day] || '';
+    const all = sessions(S.punches.filter(p => p.empId === e.id), true)[day] || [], ses = all.filter(s => !s.wait), man = ((S.att[e.id] || {}).days || {})[day] || '';
     const mk = man || (ses.length ? derive(ses, isToday) : ''); if (mk in c) c[mk]++;
-    const open = isOpen(ses); if (isToday && open) inNow++;
-    const st = ses.map(s => {
+    const open = isOpen(all); if (isToday && open) inNow++;
+    const st = all.map(s => {
       const away = s.pout && !s.pout.inside ? ` <span class="bad">(left from ${fmtDist(s.pout.dist)} away)</span>` : '';
-      return `${hm(s.i)}–${s.o ? hm(s.o) : (isToday ? 'now' : '?')}${away}`;
+      return `${hm(s.i)}–${s.o ? hm(s.o) : (isToday ? 'now' : '?')}${away}${s.wait ? ' <span class="pill">waiting</span>' : ''}`;
     }).join(', ');
-    const t = ses.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''}</span>` : '';
+    const t = all.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''}</span>` : '';
     return `<li><div class="person"><span class="av" aria-hidden="true">${esc(String(e.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(e.name)}</b><span>${esc(e.role || '—')}${e.uid ? '' : ' · not linked'}</span>${t}</div></div>
       <div class="marks" role="group" aria-label="Attendance for ${esc(e.name)}">${Object.keys(MK).map(k => `<button class="${k} ${!man && mk === k ? 'auto' : ''}" data-act="mark" data-id="${esc(e.id)}" data-v="${k}" aria-pressed="${man === k}" title="${!man && mk === k ? 'From check-in. Tap to confirm.' : ''}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>`;
   });
-  return `<div class="bar"><div class="grp"><button data-act="day" data-v="-1" aria-label="Previous day">‹</button>
+  const pend = S.punches.filter(p => p.type === 'in' && p.needOk && p.ok === undefined).sort((a, b) => b.at - a.at);
+  const pendH = pend.length ? `<section class="card pend"><h2>Check-ins waiting for you <span class="pill">${pend.length}</span></h2><ul class="plist">${pend.map(p => { const pe = S.emps[p.empId]; return `<li><span><b>${esc(pe ? pe.name : 'Unknown')}</b><span class="sub">${new Date(p.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ${fmtDist(p.dist)} from the office</span></span><span class="grp"><button class="pri" data-act="okP" data-id="${esc(p.id)}" data-v="1">Confirm</button><button data-act="okP" data-id="${esc(p.id)}" data-v="0">Reject</button></span></li>`; }).join('')}</ul></section>` : '';
+  return pendH + `<div class="bar"><div class="grp"><button data-act="day" data-v="-1" aria-label="Previous day">‹</button>
     <input type="date" id="date" value="${S.date}" aria-label="Date"><button data-act="day" data-v="1" aria-label="Next day">›</button><button data-act="today">Today</button></div>
     <button class="pri" data-act="allP" ${list.length ? '' : 'disabled'}>Mark everyone present</button></div>
     ${S.set.office ? '' : '<p class="note warn">Set your office location in <a href="#settings">Settings</a> so employees can check in.</p>'}
@@ -289,7 +298,59 @@ function vSettings() {
     <label>Hours for a full day<input name="fullH" type="number" min="0.5" max="24" step="0.5" value="${S.set.fullH}"></label><label>Hours for a half day<input name="halfH" type="number" min="0" max="24" step="0.5" value="${S.set.halfH}"></label></div>
     <p class="sub" style="margin:14px 0 6px">Weekly off days (paid, not counted as working days)</p>
     <div class="days">${DAYN.map((n, i) => `<label><input type="checkbox" name="off" value="${i}" ${S.set.off.includes(i) ? 'checked' : ''}>${n}</label>`).join('')}</div>
-    <p style="margin-top:16px"><button class="pri">Save settings</button></p></form>` + vNet();
+    <p style="margin-top:16px"><button class="pri">Save settings</button></p></form>` + vChecks() + vNet();
+}
+function vChecks() {
+  const v = S.set.verify;
+  return `<section class="card" style="margin-top:18px"><h2>Check-in verification</h2>
+    <p class="sub">Extra proof that employees are really at the office. Both are free and can be switched on or off any time.</p>
+    <div class="opt"><label class="tog"><input type="checkbox" data-act="vCode" ${v.code ? 'checked' : ''}> <b>Office code</b></label>
+    <p class="sub">Employees type the 6-digit code shown on a screen at the office. It changes every 30 seconds, so only someone who can see the screen can use it.</p>
+    <p class="grp" style="margin-top:10px"><a href="#code"><button type="button">Open the office code screen</button></a></p>
+    <form id="screenForm" class="grid" style="margin-top:12px"><label>Office screen account (optional)<input name="screen" type="email" value="${esc(v.screen)}" placeholder="e.g. a spare Gmail for the office tablet"></label><button>Save</button></form>
+    <p class="sub">To keep the code on a spare phone or tablet at the office, sign in there with this account using <b>Continue with Google</b>. That account can only show the code: no salaries, no staff details.</p></div>
+    <div class="opt"><label class="tog"><input type="checkbox" data-act="vConfirm" ${v.confirm ? 'checked' : ''}> <b>I confirm each check-in</b></label>
+    <p class="sub">A check-in counts only after you tap Confirm on the Today page. Until then the employee sees "waiting for confirmation".</p></div></section>`;
+}
+function vCode() {
+  const c = S.oc && S.oc.code;
+  return `<div class="ocode"><img src="logo.png" alt="" class="oclogo"><p class="sub">${esc(S.set.biz || 'Office')} · Office code</p>
+    <div class="ocnum" aria-live="polite">${c ? esc(c.slice(0, 3)) + '<span></span>' + esc(c.slice(3)) : '··· ···'}</div>
+    <div class="ocbar"><i id="ocLeft"></i></div>
+    <p>Type this code in the app when you check in.<br><span class="sub">It changes every 30 seconds.</span></p>
+    ${S.set.verify.code ? '' : '<p class="note warn">The office code is switched off in Settings, so employees are not asked for it yet.</p>'}
+    ${S.owner ? '<p><a href="#mark">← Back to the app</a></p>' : '<p class="sub">Keep this screen open at the office.</p>'}</div>`;
+}
+// The office code screen: shows the current code and makes a new one every 30 seconds.
+let codeSubs = [], codeTimer = null, codeSeen = 0, codeWriting = false, wake = null;
+function startCode() {
+  if (codeTimer) return; codeSeen = 0; S.oc = undefined;
+  sub(doc(db, 'officecode', 'current'), s => { const d = s.exists() ? s.data() : null; if (codeSeen && (!S.oc || !d || d.code !== S.oc.code)) codeSeen = Date.now(); S.oc = d; render(); }, codeSubs);
+  codeTimer = setInterval(tickCode, 1000); keepAwake();
+}
+function stopCode() { stop(codeSubs); clearInterval(codeTimer); codeTimer = null; S.oc = undefined; if (wake) { wake.release().catch(() => {}); wake = null; } }
+function keepAwake() { if (navigator.wakeLock && document.visibilityState === 'visible') navigator.wakeLock.request('screen').then(w => { wake = w; }).catch(() => {}); }
+document.addEventListener('visibilitychange', () => { if (codeTimer) keepAwake(); });
+async function tickCode() {
+  if (S.oc === undefined) return;
+  const age = codeSeen ? Date.now() - codeSeen : Infinity;
+  if (!codeWriting && age >= 30000) {
+    codeWriting = true;
+    try { await setDoc(doc(db, 'officecode', 'current'), { code: rand6(), prev: (S.oc && S.oc.code) || '', at: serverTimestamp() }); codeSeen = Date.now(); } catch (e) { console.error(e); }
+    codeWriting = false;
+  }
+  const el = $('#ocLeft'); if (el) el.style.width = Math.max(0, 100 - (Date.now() - codeSeen) / 300) + '%';
+}
+async function checkScreen(u) {
+  try {
+    const s = await getDoc(doc(db, 'settings', 'main')), v = s.exists() && s.data().verify;
+    if (S.user !== u) return;
+    if (v && v.screen && v.screen === String(u.email || '').toLowerCase()) {
+      S.screen = true; sub(doc(db, 'settings', 'main'), x => { if (x.exists()) S.set = normSet(x.data()); render(); }); return render();
+    }
+  } catch (e) { /* not the office screen */ }
+  if (S.user !== u) return;
+  S.screen = false; startEmployee(); render();
 }
 function vNet() {
   if (!NET_CHECK) return '';
@@ -332,6 +393,8 @@ async function markSeen() {
 }
 async function punch(type) {
   const o = S.set.office; if (S.busy) return;
+  const oc = String(S.ocIn || '').replace(/\D/g, ''), needCode = type === 'in' && S.set.verify.code, needOk = type === 'in' && S.set.verify.confirm;
+  if (needCode && oc.length !== 6) { S.geoMsg = 'Type the 6-digit code shown on the office screen.'; S.geoBad = true; return render(); }
   if (!o) { S.geoMsg = 'Your employer has not set the office location yet.'; S.geoBad = true; return render(); }
   if (!navigator.geolocation) { S.geoMsg = 'This phone or browser cannot share its location.'; S.geoBad = true; return render(); }
   S.busy = type; S.geoMsg = 'Getting your location…'; S.geoBad = false; render();
@@ -356,9 +419,9 @@ async function punch(type) {
   }
   const now = new Date();
   try {
-    await addDoc(collection(db, 'punches'), { uid: S.user.uid, empId: S.me.empId, type, at: serverTimestamp(), month: ymd(now).slice(0, 7), day: ymd(now).slice(8), lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc, dist, inside });
-    S.geoBad = false; S.geoMsg = type === 'in' ? `Checked in · ${fmtDist(dist)} from the office` : (inside ? 'Checked out' : `Checked out ${fmtDist(dist)} away from the office`);
-  } catch (e) { console.error(e); S.geoBad = true; S.geoMsg = e.code === 'permission-denied' ? (S.set.net.on ? 'The server refused the check-in. Make sure you are at the office and on the office Wi-Fi.' : 'The server refused the check-in. Make sure you are at the office.') : 'Could not save. Check your internet and try again.'; }
+    await addDoc(collection(db, 'punches'), { uid: S.user.uid, empId: S.me.empId, type, at: serverTimestamp(), month: ymd(now).slice(0, 7), day: ymd(now).slice(8), lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc, dist, inside, ...(needCode ? { oc } : {}), ...(needOk ? { needOk: true } : {}) });
+    S.ocIn = ''; S.geoBad = false; S.geoMsg = type === 'in' ? (needOk ? 'Checked in · waiting for your employer to confirm' : `Checked in · ${fmtDist(dist)} from the office`) : (inside ? 'Checked out' : `Checked out ${fmtDist(dist)} away from the office`);
+  } catch (e) { console.error(e); S.geoBad = true; S.geoMsg = e.code === 'permission-denied' ? (needCode ? 'The server refused the check-in. Check the office code (it changes every 30 seconds) and that you are at the office.' : S.set.net.on ? 'The server refused the check-in. Make sure you are at the office and on the office Wi-Fi.' : 'The server refused the check-in. Make sure you are at the office.') : 'Could not save. Check your internet and try again.'; }
   S.busy = null; render();
 }
 function vMe() {
@@ -370,13 +433,16 @@ function vMe() {
       <div class="grid"><label>Link code<input name="code" maxlength="6" autocomplete="off" style="text-transform:uppercase" required></label><button class="pri">Connect</button></div></form>`;
   }
   const now = new Date(), td = ymd(now), dd = td.slice(8), curM = td.slice(0, 7), m = S.me.month, e = S.me.emp;
-  const sbd = sessions(S.me.punches), ses = m === curM ? (sbd[dd] || []) : [], open = isOpen(ses);
+  const sbd = sessions(S.me.punches), sbdAll = sessions(S.me.punches, true), ses = m === curM ? (sbdAll[dd] || []) : [], open = isOpen(ses), last = ses[ses.length - 1];
+  const rejected = m === curM && S.me.punches.some(p => p.type === 'in' && p.day === dd && p.ok === false);
   let h = '';
   if (m === curM) {
     h += `<section class="clock"><div><p class="sub">${now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-      <p class="big">${open ? 'In office since ' + hm(ses[ses.length - 1].i) : ses.length ? 'Checked out' : 'Not checked in yet'}</p>
-      <p style="margin:0">Time today: <b>${dur(sumMs(ses, true))}</b></p>
-      ${ses.length ? `<ul class="ses">${ses.map(s => `<li>${hm(s.i)} – ${s.o ? hm(s.o) : 'now'}</li>`).join('')}</ul>` : ''}
+      <p class="big">${open ? (last.wait ? 'Checked in · waiting for confirmation' : 'In office since ' + hm(last.i)) : ses.length ? 'Checked out' : 'Not checked in yet'}</p>
+      <p style="margin:0">Time today: <b>${dur(sumMs(ses.filter(s => !s.wait), true))}</b></p>
+      ${ses.length ? `<ul class="ses">${ses.map(s => `<li>${hm(s.i)} – ${s.o ? hm(s.o) : 'now'}${s.wait ? ' · waiting' : ''}</li>`).join('')}</ul>` : ''}
+      ${rejected ? '<p class="msg">⚠ Your employer did not accept a check-in today.</p>' : ''}
+      ${!open && S.set.verify.code ? `<label class="ocl">Office code<input id="ocIn" inputmode="numeric" maxlength="7" autocomplete="off" placeholder="6 digits on the office screen" value="${esc(S.ocIn || '')}"></label>` : ''}
       ${S.geoMsg ? `<p class="msg" role="status">${S.geoBad ? '⚠ ' : ''}${esc(S.geoMsg)}</p>` : ''}</div>
       <button data-act="${open ? 'out' : 'in'}" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Locating…' : open ? 'Check out' : 'Check in'}</button></section>`;
     const stale = Object.keys(sbd).filter(k => k < dd && isOpen(sbd[k]));
@@ -429,20 +495,21 @@ function render() {
   const u = S.user, owner = S.owner && u && u.emailVerified;
   $('#who').textContent = u ? u.email : ''; $('#signout').hidden = !u;
   $('#nav').hidden = !owner; document.body.classList.toggle('owner', !!owner);
+  if (u && ((owner && S.view === 'code') || S.screen === true)) startCode(); else if (codeTimer) stopCode();
   $('#brandName').textContent = S.set.biz || 'Attendance';
   document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + S.view));
-  const T = { mark: ['Today', new Date(S.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })], calendar: ['Calendar', monthName(month())], register: ['Monthly register', monthName(month())], salary: ['Salary', monthName(month()) + ' payroll'], staff: ['Employees', emps().length + ' on the team'], notices: ['Notices', 'Announcements to your staff'], settings: ['Settings', 'Office location and pay rules'] };
-  const tt = owner ? (T[S.view] || T.mark) : !u ? ['Attendance & Payroll', 'Sign in to continue'] : S.owner ? ['Verify your email', 'Owner account'] : ['My attendance', S.set.biz || 'Your check-ins and salary'];
+  const T = { mark: ['Today', new Date(S.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })], calendar: ['Calendar', monthName(month())], register: ['Monthly register', monthName(month())], salary: ['Salary', monthName(month()) + ' payroll'], staff: ['Employees', emps().length + ' on the team'], notices: ['Notices', 'Announcements to your staff'], settings: ['Settings', 'Office location and pay rules'], code: ['Office code', 'Show this screen at the office'] };
+  const tt = owner ? (T[S.view] || T.mark) : !u ? ['Attendance & Payroll', 'Sign in to continue'] : S.owner ? ['Verify your email', 'Owner account'] : S.screen ? ['Office code', S.set.biz || 'Check-in code'] : ['My attendance', S.set.biz || 'Your check-ins and salary'];
   $('#title').textContent = tt[0]; $('#status').textContent = tt[1]; document.title = (owner ? tt[0] + ' · ' : '') + (S.set.biz || 'Attendance & Payroll');
   const f = document.activeElement && document.activeElement.id;
   let html;
   if (S.user === undefined) html = '<p class="sub">Loading…</p>';
   else if (!u) html = vAuth();
   else if (S.owner && !u.emailVerified) html = vVerify();
-  else if (!S.owner) html = vMe();
+  else if (!S.owner) html = S.screen === undefined ? '<p class="sub">Loading…</p>' : S.screen ? vCode() : vMe();
   else if (!S.loaded) html = '<p class="sub">Loading…</p>';
   else if (!emps().length && !['staff', 'settings', 'notices'].includes(S.view)) html = `<div class="empty"><h2>No employees yet</h2><p>Set your office location, then add your staff and their monthly salary.</p><p class="grp" style="justify-content:center"><a href="#settings"><button class="pri">Office location</button></a><a href="#staff"><button>Add employees</button></a></p></div>`;
-  else html = ({ calendar: vCalendar, register: vRegister, salary: vSalary, staff: vStaff, notices: vNotices, settings: vSettings })[S.view]?.() || vMark();
+  else html = ({ calendar: vCalendar, register: vRegister, salary: vSalary, staff: vStaff, notices: vNotices, settings: vSettings, code: vCode })[S.view]?.() || vMark();
   $('#main').innerHTML = html;
   if (f && !['date', 'month'].includes(f) && document.getElementById(f)) document.getElementById(f).focus();
 }
@@ -452,6 +519,14 @@ function setDate(ds) { const old = month(); S.date = ds; if (month() !== old && 
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = b.dataset.id, e = S.emps[id];
   if (a === 'amode') { S.authMode = b.dataset.v; render(); }
+  else if (a === 'vCode' || a === 'vConfirm') {
+    const k = a === 'vCode' ? 'code' : 'confirm', on = b.checked;
+    try { await setDoc(doc(db, 'settings', 'main'), { verify: { [k]: on } }, { merge: true }); toast(k === 'code' ? (on ? 'Office code on. Keep the office code screen open at the office.' : 'Office code switched off.') : (on ? 'Check-ins now need your confirmation.' : 'Check-ins now count without confirmation.')); } catch (err) { fail(err); }
+  }
+  else if (a === 'okP') {
+    const ok = b.dataset.v === '1';
+    try { await setDoc(doc(db, 'punches', b.dataset.id), { ok }, { merge: true }); toast(ok ? 'Check-in confirmed.' : 'Check-in rejected.'); } catch (err) { fail(err); }
+  }
   else if (a === 'addIp') {
     S.busy = 'ip'; S.netMsg = ''; render();
     try { const r = await checkNet(); const ip = r.ip; if (!ip) throw new Error('no ip');
@@ -532,6 +607,7 @@ document.addEventListener('change', ev => {
   else if (t.dataset.adj) { const e = S.emps[t.dataset.id], m = month(), v = Math.max(0, +t.value || 0); if (e) setDoc(doc(db, 'att', e.id + '_' + m), { empId: e.id, uid: e.uid || '', month: m, adj: { [t.dataset.adj]: v || deleteField() } }, { merge: true }).catch(fail); }
 });
 document.addEventListener('input', ev => {
+  if (ev.target.id === 'ocIn') { S.ocIn = ev.target.value; return; }
   const f = ev.target.form; if (!f || f.id !== 'raiseForm') return; const e = S.emps[S.raising], r = e && raiseCalc(e, new FormData(f)), out = $('#raisePrev'); if (!out) return;
   out.textContent = r && f.val.value !== '' ? `New salary from ${monthName(r.from)}: ${fmt(r.salary)} (was ${fmt(r.prev)}, ${r.salary >= r.prev ? '+' : '−'}${fmt(Math.abs(r.salary - r.prev))}).` : '';
 });
@@ -559,17 +635,21 @@ document.addEventListener('submit', async ev => {
     const dLat = radius / 111320, dLng = radius / (111320 * Math.max(0.01, Math.cos(lat * Math.PI / 180)));
     const fullH = Math.max(0.5, +fd.get('fullH') || 6), halfH = Math.min(fullH, Math.max(0, +fd.get('halfH') || 0));
     const data = { biz: String(fd.get('biz') || '').trim(), cur: String(fd.get('cur') || '₹').trim() || '₹', off: fd.getAll('off').map(Number), fullH, halfH, office: { lat, lng, radius, maxAcc, dLat, dLng } };
-    try { await setDoc(doc(db, 'settings', 'main'), { ...data, net: S.set.net }); S.office = null; toast('Settings saved.'); } catch (e) { fail(e); }
+    try { await setDoc(doc(db, 'settings', 'main'), { ...data, net: S.set.net, verify: S.set.verify }); S.office = null; toast('Settings saved.'); } catch (e) { fail(e); }
   } else if (f.id === 'noticeForm') {
     const title = String(fd.get('title') || '').trim(); if (!title) return;
     try { await addDoc(collection(db, 'notices'), { title, body: String(fd.get('body') || '').trim(), imp: !!fd.get('imp'), at: serverTimestamp() }); f.reset(); toast('Notice sent.'); } catch (e) { fail(e); }
+  } else if (f.id === 'screenForm') {
+    const screen = String(fd.get('screen') || '').trim().toLowerCase();
+    if (screen && screen === OWNER_EMAIL.toLowerCase()) return toast('Use a different account from your own.');
+    try { await setDoc(doc(db, 'settings', 'main'), { verify: { screen } }, { merge: true }); toast(screen ? 'Saved. Sign in with ' + screen + ' on the office screen.' : 'Office screen account removed.'); } catch (e) { fail(e); }
   } else if (f.id === 'linkForm') {
     const code = String(fd.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length !== 6) return toast('The code has 6 letters and numbers.');
     try { await setDoc(doc(db, 'links', S.user.uid), { code, at: serverTimestamp(), name: S.user.displayName || '', email: S.user.email || '' }, { merge: true }); toast('Code sent. You\'ll be connected when your employer opens their app.'); } catch (e) { if (e.code === 'permission-denied') toast('Please wait a minute before trying another code.'); else fail(e); }
   }
 });
 $('#signout').addEventListener('click', () => signOut(auth));
-function route() { const h = location.hash.slice(1); S.view = ['mark', 'calendar', 'register', 'salary', 'staff', 'notices', 'settings'].includes(h) ? h : 'mark'; S.editing = null; S.raising = null; S.ask = null; render(); }
+function route() { const h = location.hash.slice(1); S.view = ['mark', 'calendar', 'register', 'salary', 'staff', 'notices', 'settings', 'code'].includes(h) ? h : 'mark'; S.editing = null; S.raising = null; S.ask = null; render(); }
 addEventListener('hashchange', route);
 setInterval(() => { if (!document.activeElement || !document.activeElement.matches('input,textarea,select')) render(); }, 60000);
 
@@ -585,6 +665,7 @@ onAuthStateChanged(auth, u => {
   S.user = u; S.owner = !!(u && u.email && u.email.toLowerCase() === OWNER_EMAIL.toLowerCase());
   S.loaded = false; S.emps = {}; S.att = {}; S.punches = []; S.links = {}; S.notices = [];
   S.me = { link: undefined, empId: undefined, emp: null, att: null, punches: [], month: ymd(new Date()).slice(0, 7), newIds: null };
-  if (u && S.owner && u.emailVerified) startOwner(); else if (u && !S.owner) startEmployee();
+  S.screen = false; S.ocIn = '';
+  if (u && S.owner && u.emailVerified) startOwner(); else if (u && !S.owner) { S.screen = undefined; checkScreen(u); }
   render();
 });
