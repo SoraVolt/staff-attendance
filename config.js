@@ -2,12 +2,12 @@
 // 1. Firebase console → Project settings → Your apps → Web app → "SDK setup and configuration" → Config.
 //    These values are not secret; they only identify your Firebase project.
 export const firebaseConfig = {
-  apiKey: "PASTE_API_KEY",
-  authDomain: "PASTE_PROJECT_ID.firebaseapp.com",
-  projectId: "PASTE_PROJECT_ID",
-  storageBucket: "PASTE_PROJECT_ID.appspot.com",
-  messagingSenderId: "PASTE_SENDER_ID",
-  appId: "PASTE_APP_ID"
+  apiKey: "AIzaSyAYSuooaCnjoErRX7bLlZx8pDaziKPNjqQ",
+  authDomain: "staff-attendance-b3af8.firebaseapp.com",
+  projectId: "staff-attendance-b3af8",
+  storageBucket: "staff-attendance-b3af8.firebasestorage.app",
+  messagingSenderId: "119043050421",
+  appId: "1:119043050421:web:a160efe786ad4bde13e7fc"
 };
 
 // 2. The owner's email, in lowercase. It must match the email in firestore.rules.
