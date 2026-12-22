@@ -83,10 +83,13 @@ function calc(e, attDoc, sbd, m) {
     if (mk in c) c[mk]++;
     marks.push({ ...x, dd, mk, auto, ses, h, live });
   }
-  const paid = c.P + c.H / 2 + c.L, rate = info.w ? (+e.salary || 0) / info.w : 0, adj = (attDoc && attDoc.adj) || {};
+  const sal = salaryFor(e, m), paid = c.P + c.H / 2 + c.L, rate = info.w ? sal / info.w : 0, adj = (attDoc && attDoc.adj) || {};
   const earned = rate * paid, net = earned + (+adj.bonus || 0) - (+adj.ded || 0);
-  return { c, paid, rate, earned, adj, net, w: info.w, ms, marks };
+  return { c, paid, rate, earned, adj, net, w: info.w, ms, marks, sal };
 }
+// Salary in force for month m: the starting salary, then every increment whose start month has arrived.
+function salaryFor(e, m) { let s = +e.salary || 0; for (const r of [...(e.raises || [])].sort((a, b) => a.from < b.from ? -1 : 1)) if (r.from <= m) s = +r.salary || 0; return s; }
+const curMonth = () => ymd(new Date()).slice(0, 7);
 const empSessions = e => sessions(S.punches.filter(p => p.empId === e.id));
 
 /* ---------- owner: data ---------- */
@@ -169,8 +172,8 @@ function vRegister() {
 function vSalary() {
   const m = month(), info = monthInfo(m), tot = { g: 0, e: 0, b: 0, d: 0, n: 0 };
   const rows = emps().map(e => {
-    const r = calc(e, S.att[e.id], empSessions(e), m); tot.g += +e.salary || 0; tot.e += r.earned; tot.b += +r.adj.bonus || 0; tot.d += +r.adj.ded || 0; tot.n += r.net;
-    return `<tr><td>${esc(e.name)}<br><span class="sub" style="font-size:13px">${esc(e.role || '')}</span></td><td class="n">${fmt(+e.salary || 0)}</td><td class="n">${r.paid} / ${r.w}</td><td class="n">${r.ms ? dur(r.ms) : '—'}</td><td class="n">${fmt(r.rate)}</td><td class="n">${fmt(r.earned)}</td>
+    const r = calc(e, S.att[e.id], empSessions(e), m); tot.g += r.sal; tot.e += r.earned; tot.b += +r.adj.bonus || 0; tot.d += +r.adj.ded || 0; tot.n += r.net;
+    return `<tr><td>${esc(e.name)}<br><span class="sub" style="font-size:13px">${esc(e.role || '')}</span></td><td class="n">${fmt(r.sal)}${(e.raises || []).some(x => x.from === m) ? ' <span class="up">↑</span>' : ''}</td><td class="n">${r.paid} / ${r.w}</td><td class="n">${r.ms ? dur(r.ms) : '—'}</td><td class="n">${fmt(r.rate)}</td><td class="n">${fmt(r.earned)}</td>
     <td class="n money"><input type="number" min="0" step="1" inputmode="decimal" data-adj="bonus" data-id="${esc(e.id)}" value="${esc(r.adj.bonus || '')}" placeholder="0" aria-label="Bonus for ${esc(e.name)}"></td>
     <td class="n money"><input type="number" min="0" step="1" inputmode="decimal" data-adj="ded" data-id="${esc(e.id)}" value="${esc(r.adj.ded || '')}" placeholder="0" aria-label="Deduction for ${esc(e.name)}"></td><td class="n"><b>${fmt(r.net)}</b></td></tr>`;
   }).join('');
@@ -179,20 +182,64 @@ function vSalary() {
     <div class="scroll"><table><thead><tr><th>Employee</th><th class="n">Monthly salary</th><th class="n">Paid days</th><th class="n">Hours in office</th><th class="n">Per day</th><th class="n">Earned</th><th class="n">Bonus</th><th class="n">Deduction / advance</th><th class="n">Net pay</th></tr></thead>
     <tbody>${rows}</tbody><tfoot><tr><td>Total</td><td class="n">${fmt(tot.g)}</td><td></td><td></td><td></td><td class="n">${fmt(tot.e)}</td><td class="n">${fmt(tot.b)}</td><td class="n">${fmt(tot.d)}</td><td class="n">${fmt(tot.n)}</td></tr></tfoot></table></div><div id="csvbox"></div>`;
 }
+function vCalendar() {
+  const m = month(), info = monthInfo(m), [y, mo] = m.split('-').map(Number), first = new Date(y, mo - 1, 1).getDay(), today = ymd(new Date());
+  const who = S.calWho && S.emps[S.calWho] ? S.calWho : '';
+  const head = `<div class="calhead"><div class="grp"><button data-act="mon" data-v="-1" aria-label="Previous month">‹</button><b style="font-size:18px">${monthName(m)}</b><button data-act="mon" data-v="1" aria-label="Next month">›</button></div>
+    <select id="calWho" aria-label="Show calendar for"><option value="">Whole team</option>${emps().map(e => `<option value="${esc(e.id)}" ${e.id === who ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></div>`;
+  const legend = `<div class="legend2"><span><i style="background:var(--P)"></i>Present</span><span><i style="background:var(--H)"></i>Half day</span><span><i style="background:var(--L)"></i>Paid leave</span><span><i style="background:var(--A)"></i>Absent</span></div>`;
+  const grid = cells => `${DAYN.map(x => `<div class="h">${x}</div>`).join('')}${'<div class="x"></div>'.repeat(first)}${cells}`;
+  if (!who) {
+    const all = emps().map(e => calc(e, S.att[e.id], empSessions(e), m)), n = all.length;
+    const cells = info.days.map((x, i) => {
+      const c = { P: 0, H: 0, L: 0, A: 0 }; all.forEach(r => { const k = r.marks[i].mk; if (k in c) c[k]++; });
+      const here = c.P + c.H / 2 + c.L, ds = m + '-' + pad(x.d);
+      return `<button class="tday ${x.off ? 'off' : ''} ${ds === today ? 'today' : ''}" data-act="calDay" data-v="${ds}" aria-label="${x.d} ${monthName(m)}: ${c.P} present, ${c.A} absent"><b>${x.d}</b>
+        <span class="cnt">${Object.keys(c).filter(k => c[k]).map(k => `<span class="${k}">${c[k]}${k}</span>`).join('')}</span>${n && !x.off ? `<span class="bar2"><i style="width:${Math.round(100 * here / n)}%"></i></span>` : ''}</button>`;
+    }).join('');
+    const tot = all.reduce((t, r) => { for (const k in t) t[k] += r.c[k]; return t; }, { P: 0, H: 0, L: 0, A: 0 });
+    return head + `<ul class="chips"><li>Team of <b>${n}</b></li><li>Present days <b>${tot.P}</b></li><li>Half days <b>${tot.H}</b></li><li>Leave <b>${tot.L}</b></li><li>Absences <b>${tot.A}</b></li></ul>` + legend +
+      `<div class="tcal">${grid(cells)}</div><p class="sub" style="font-size:14px">Each day shows how many people were present (P), on half day (H), on leave (L) or absent (A); the bar shows how much of the team was in. Tap a day to open that day's roll.</p>`;
+  }
+  const e = S.emps[who], r = calc(e, S.att[e.id], empSessions(e), m);
+  const cells = r.marks.map(x => `<button class="pday ${x.mk || (x.off ? 'off' : '')} ${x.auto ? 'auto' : ''} ${m + '-' + x.dd === today ? 'today' : ''}" data-act="cyc" data-id="${esc(e.id)}" data-d="${x.dd}" aria-label="${x.d}: ${x.mk ? MK[x.mk] : 'not marked'}${x.h ? ', ' + dur(x.h) : ''}. Tap to change."><b>${x.d}</b><small>${x.mk ? MK[x.mk].split(' ')[0] : (x.off ? 'Off' : '')}${x.h ? '<br>' + dur(x.h) : ''}</small></button>`).join('');
+  return head + `<div class="stats"><div><b>${r.c.P}</b><span>Present</span></div><div><b>${r.c.H}</b><span>Half days</span></div><div><b>${r.c.L}</b><span>Paid leave</span></div><div><b>${r.c.A}</b><span>Absent</span></div><div><b>${r.ms ? dur(r.ms) : '—'}</b><span>Time in office</span></div><div><b>${fmt(r.net)}</b><span>Net pay (salary ${fmt(r.sal)})</span></div></div>` + legend +
+    `<div class="tcal">${grid(cells)}</div><p class="sub" style="font-size:14px">Tap a day to change it: P → H → L → A → automatic. A dashed border means the mark came from check-ins.</p>`;
+}
+function vRaise() {
+  const e = S.raising && S.emps[S.raising]; if (!e) return '';
+  const now = salaryFor(e, curMonth()), list = [...(e.raises || [])].sort((a, b) => a.from < b.from ? 1 : -1);
+  return `<form class="card" id="raiseForm" style="border-color:var(--teal);box-shadow:var(--glow)"><h2>Salary increment for ${esc(e.name)}</h2>
+    <p class="sub" style="margin-bottom:12px">Current salary <b style="color:var(--ink)">${fmt(now)}</b>. Months before the start month keep the old salary.</p>
+    <div class="grid"><label>Increase by<select name="kind"><option value="pct">Percentage (%)</option><option value="amt">Amount (${esc(S.set.cur)})</option><option value="new">New salary (${esc(S.set.cur)})</option></select></label>
+    <label>Value<input name="val" type="number" min="0" step="any" required placeholder="e.g. 10"></label>
+    <label>Starts from month<input name="from" type="month" required value="${curMonth()}"></label>
+    <label>Note (optional)<input name="note" maxlength="120" placeholder="e.g. Annual increment"></label></div>
+    <p class="sub" id="raisePrev" style="margin:12px 0" role="status"></p>
+    <div class="grp"><button class="pri">Save increment</button><button type="button" data-act="raiseClose">Close</button></div>
+    ${list.length ? `<h2 style="margin-top:22px;font-size:18px">History</h2><ul class="raises"><li><span>Starting salary</span><b>${fmt(e.salary)}</b></li>${list.map(x => `<li><span>From ${monthName(x.from)}</span><b>${fmt(x.salary)}</b>${x.prev ? `<span class="up">+${fmt(x.salary - x.prev)} (${(100 * (x.salary - x.prev) / x.prev).toFixed(1)}%)</span>` : ''}${x.from > curMonth() ? '<span class="pill">upcoming</span>' : ''}${x.note ? `<span class="sub">${esc(x.note)}</span>` : ''}<button type="button" data-act="delRaise" data-id="${esc(e.id)}" data-v="${esc(x.from)}">${S.ask === 'r' + x.from ? 'Confirm delete' : 'Delete'}</button></li>`).join('')}</ul>` : ''}</form>`;
+}
+function raiseCalc(e, fd) {
+  const from = String(fd.get('from') || ''), v = +fd.get('val'), kind = fd.get('kind');
+  if (!/^\d{4}-\d{2}$/.test(from) || !(v >= 0)) return null;
+  const prev = salaryFor({ ...e, raises: (e.raises || []).filter(x => x.from !== from) }, from);
+  const salary = Math.round(kind === 'pct' ? prev * (1 + v / 100) : kind === 'amt' ? prev + v : v);
+  return { from, prev, salary, note: String(fd.get('note') || '').trim() };
+}
 function vStaff() {
   const ed = S.editing ? S.emps[S.editing] : null;
-  return `<form class="card" id="empForm"><h2>${ed ? 'Edit ' + esc(ed.name) : 'Add an employee'}</h2><div class="grid">
+  return vRaise() + `<form class="card" id="empForm"><h2>${ed ? 'Edit ' + esc(ed.name) : 'Add an employee'}</h2><div class="grid">
     <label>Full name<input name="name" required value="${esc(ed?.name)}"></label>
     <label>Role<input name="role" value="${esc(ed?.role)}" placeholder="e.g. Cashier"></label>
-    <label>Monthly salary (${esc(S.set.cur)})<input name="salary" type="number" min="0" step="1" required value="${esc(ed?.salary)}"></label>
+    <label>${ed && (ed.raises || []).length ? 'Starting salary' : 'Monthly salary'} (${esc(S.set.cur)})<input name="salary" type="number" min="0" step="1" required value="${esc(ed?.salary)}"></label>
     <label>Phone<input name="phone" type="tel" value="${esc(ed?.phone)}"></label>
     <label>Joining date<input name="joined" type="date" value="${esc(ed?.joined)}"></label>
     <div class="grp"><button class="pri">${ed ? 'Save changes' : 'Add employee'}</button>${ed ? '<button type="button" data-act="cancel">Cancel</button>' : ''}</div></div></form>
     ${emps().length ? `<p class="note"><b>Giving an employee the app:</b> send them this website's address and their link code. They create an account in the app, enter the code, and are connected to their record.</p>
-    <div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th class="n">Monthly salary</th><th>Phone</th><th>App access</th><th></th></tr></thead><tbody>
-    ${emps().map(e => `<tr><td><b>${esc(e.name)}</b>${e.joined ? `<br><span class="sub" style="font-size:13px">Joined ${esc(e.joined)}</span>` : ''}</td><td>${esc(e.role || '—')}</td><td class="n">${fmt(+e.salary || 0)}</td><td>${esc(e.phone || '—')}</td>
+    <div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th class="n">Current salary</th><th>Phone</th><th>App access</th><th></th></tr></thead><tbody>
+    ${emps().map(e => `<tr><td><b>${esc(e.name)}</b>${e.joined ? `<br><span class="sub" style="font-size:13px">Joined ${esc(e.joined)}</span>` : ''}</td><td>${esc(e.role || '—')}</td><td class="n">${fmt(salaryFor(e, curMonth()))}${(e.raises || []).some(x => x.from > curMonth()) ? '<br><span class="pill">raise coming</span>' : ''}</td><td>${esc(e.phone || '—')}</td>
     <td>${e.uid ? `<span class="ok">Linked</span> <span class="sub" style="font-size:13px">${esc(e.linkedEmail || '')}</span> <button data-act="unlink" data-id="${esc(e.id)}">${S.ask === 'u' + e.id ? 'Confirm unlink' : 'Unlink'}</button>` : `Code <span class="code">${esc(e.code || '…')}</span>`}</td>
-    <td><button data-act="edit" data-id="${esc(e.id)}">Edit</button> <button data-act="del" data-id="${esc(e.id)}">${S.ask === 'd' + e.id ? 'Confirm remove' : 'Remove'}</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+    <td><button data-act="raise" data-id="${esc(e.id)}">Increment</button> <button data-act="edit" data-id="${esc(e.id)}">Edit</button> <button data-act="del" data-id="${esc(e.id)}">${S.ask === 'd' + e.id ? 'Confirm remove' : 'Remove'}</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
 }
 function vNotices() {
   const linked = emps().filter(e => e.uid);
@@ -309,11 +356,13 @@ function vMe() {
     <div class="cal">${DAYN.map(x => `<div class="h">${x[0]}</div>`).join('')}${'<div class="d x"></div>'.repeat(first)}
     ${r.marks.map(x => `<div class="d ${x.mk}" title="${x.mk ? MK[x.mk] : 'Not marked'}"><b>${x.d}</b><small>${x.mk ? MK[x.mk].split(' ')[0] : ''}${x.h ? ' ' + dur(x.h) : ''}</small></div>`).join('')}</div>
     <div class="card"><h2>Salary for ${monthName(m).split(' ')[0]}</h2><table class="payt"><tbody>
-    <tr><td>Monthly salary</td><td class="n">${fmt(e.salary, cur)}</td></tr><tr><td>Pay per working day (${r.w} working days)</td><td class="n">${fmt(r.rate, cur)}</td></tr>
+    <tr><td>Monthly salary${(e.raises || []).some(x => x.from === m) ? ' <span class="up">↑ increment this month</span>' : ''}</td><td class="n">${fmt(r.sal, cur)}</td></tr><tr><td>Pay per working day (${r.w} working days)</td><td class="n">${fmt(r.rate, cur)}</td></tr>
     <tr><td>Paid days (present + half days × ½ + paid leave)</td><td class="n">${r.paid}</td></tr><tr><td>Earned</td><td class="n">${fmt(r.earned, cur)}</td></tr>
     ${r.adj.bonus ? `<tr><td>Bonus</td><td class="n">+ ${fmt(r.adj.bonus, cur)}</td></tr>` : ''}${r.adj.ded ? `<tr><td>Deduction / advance</td><td class="n">− ${fmt(r.adj.ded, cur)}</td></tr>` : ''}
     </tbody><tfoot><tr><td>Net pay</td><td class="n">${fmt(r.net, cur)}</td></tr></tfoot></table>
-    <p class="sub" style="margin-top:12px;font-size:14px">Days are marked from your check-ins (${S.set.fullH}h or more = present, ${S.set.halfH}h or more = half day). Your employer can correct any day. Absent and unmarked days are not paid.</p></div>`;
+    <p class="sub" style="margin-top:12px;font-size:14px">Days are marked from your check-ins (${S.set.fullH}h or more = present, ${S.set.halfH}h or more = half day). Your employer can correct any day. Absent and unmarked days are not paid.</p></div>
+    ${(e.raises || []).length ? `<div class="card"><h2>Salary history</h2><ul class="raises"><li><span>Starting salary</span><b>${fmt(e.salary, cur)}</b></li>
+    ${[...e.raises].sort((a, b) => a.from < b.from ? 1 : -1).map(x => `<li><span>From ${monthName(x.from)}</span><b>${fmt(x.salary, cur)}</b>${x.prev ? `<span class="up">+${fmt(x.salary - x.prev, cur)} (${(100 * (x.salary - x.prev) / x.prev).toFixed(1)}%)</span>` : ''}${x.from > curM ? '<span class="pill">upcoming</span>' : ''}${x.note ? `<span class="sub">${esc(x.note)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
   return h;
 }
 
@@ -351,7 +400,7 @@ function render() {
   else if (!S.owner) html = vMe();
   else if (!S.loaded) html = '<p class="sub">Loading…</p>';
   else if (!emps().length && !['staff', 'settings', 'notices'].includes(S.view)) html = `<div class="empty"><h2>No employees yet</h2><p>Set your office location, then add your staff and their monthly salary.</p><p class="grp" style="justify-content:center"><a href="#settings"><button class="pri">Office location</button></a><a href="#staff"><button>Add employees</button></a></p></div>`;
-  else html = ({ register: vRegister, salary: vSalary, staff: vStaff, notices: vNotices, settings: vSettings })[S.view]?.() || vMark();
+  else html = ({ calendar: vCalendar, register: vRegister, salary: vSalary, staff: vStaff, notices: vNotices, settings: vSettings })[S.view]?.() || vMark();
   $('#main').innerHTML = html;
   if (f && !['date', 'month'].includes(f) && document.getElementById(f)) document.getElementById(f).focus();
 }
@@ -376,6 +425,13 @@ document.addEventListener('click', async ev => {
     for (const x of emps()) if (!((S.att[x.id] || {}).days || {})[day]) { bt.set(doc(db, 'att', x.id + '_' + m), { empId: x.id, uid: x.uid || '', month: m, days: { [day]: 'P' } }, { merge: true }); n++; }
     if (n) bt.commit().then(() => toast('Marked ' + n + ' present.')).catch(fail);
   }
+  else if (a === 'calDay') { S.date = b.dataset.v; location.hash = 'mark'; }
+  else if (a === 'raise') { S.raising = id; S.editing = null; S.ask = null; render(); scrollTo({ top: 0 }); }
+  else if (a === 'raiseClose') { S.raising = null; render(); }
+  else if (a === 'delRaise' && e) {
+    const k = 'r' + b.dataset.v; if (S.ask !== k) { S.ask = k; return render(); } S.ask = null;
+    try { await setDoc(doc(db, 'employees', id), { raises: (e.raises || []).filter(x => x.from !== b.dataset.v) }, { merge: true }); toast('Increment deleted.'); } catch (err) { fail(err); }
+  }
   else if (a === 'edit') { S.editing = id; S.ask = null; render(); scrollTo({ top: 0 }); }
   else if (a === 'cancel') { S.editing = null; render(); }
   else if (a === 'del' && e) {
@@ -397,7 +453,7 @@ document.addEventListener('click', async ev => {
   }
   else if (a === 'csv') {
     const m = month(), rows = [['Employee', 'Role', 'Monthly salary', 'Present', 'Half days', 'Paid leave', 'Absent', 'Paid days', 'Working days', 'Hours in office', 'Per day', 'Earned', 'Bonus', 'Deduction', 'Net pay']];
-    emps().forEach(x => { const r = calc(x, S.att[x.id], empSessions(x), m); rows.push([x.name, x.role || '', +x.salary || 0, r.c.P, r.c.H, r.c.L, r.c.A, r.paid, r.w, (r.ms / 36e5).toFixed(2), r.rate.toFixed(2), r.earned.toFixed(2), +r.adj.bonus || 0, +r.adj.ded || 0, r.net.toFixed(2)]); });
+    emps().forEach(x => { const r = calc(x, S.att[x.id], empSessions(x), m); rows.push([x.name, x.role || '', r.sal, r.c.P, r.c.H, r.c.L, r.c.A, r.paid, r.w, (r.ms / 36e5).toFixed(2), r.rate.toFixed(2), r.earned.toFixed(2), +r.adj.bonus || 0, +r.adj.ded || 0, r.net.toFixed(2)]); });
     const csv = rows.map(r => r.map(x => /[",\n]/.test(String(x)) ? '"' + String(x).replace(/"/g, '""') + '"' : x).join(',')).join('\n');
     const show = () => { $('#csvbox').innerHTML = '<p class="sub">Copy this and paste it into Excel or Google Sheets:</p><textarea readonly id="csvta" style="font:13px ui-monospace,monospace;min-height:140px"></textarea>'; $('#csvta').value = csv; $('#csvta').select(); };
     navigator.clipboard ? navigator.clipboard.writeText(csv).then(() => toast('Salary sheet copied. Paste it into Excel or Sheets.'), show) : show();
@@ -405,9 +461,15 @@ document.addEventListener('click', async ev => {
 });
 document.addEventListener('change', ev => {
   const t = ev.target;
-  if (t.id === 'date' && t.value) setDate(t.value);
+  if (t.form && t.form.id === 'raiseForm') { t.dispatchEvent(new Event('input', { bubbles: true })); return; }
+  if (t.id === 'calWho') { S.calWho = t.value; render(); }
+  else if (t.id === 'date' && t.value) setDate(t.value);
   else if (t.id === 'month' && t.value) setDate(t.value + '-01');
   else if (t.dataset.adj) { const e = S.emps[t.dataset.id], m = month(), v = Math.max(0, +t.value || 0); if (e) setDoc(doc(db, 'att', e.id + '_' + m), { empId: e.id, uid: e.uid || '', month: m, adj: { [t.dataset.adj]: v || deleteField() } }, { merge: true }).catch(fail); }
+});
+document.addEventListener('input', ev => {
+  const f = ev.target.form; if (!f || f.id !== 'raiseForm') return; const e = S.emps[S.raising], r = e && raiseCalc(e, new FormData(f)), out = $('#raisePrev'); if (!out) return;
+  out.textContent = r && f.val.value !== '' ? `New salary from ${monthName(r.from)}: ${fmt(r.salary)} (was ${fmt(r.prev)}, ${r.salary >= r.prev ? '+' : '−'}${fmt(Math.abs(r.salary - r.prev))}).` : '';
 });
 document.addEventListener('submit', async ev => {
   ev.preventDefault(); const f = ev.target, fd = new FormData(f);
@@ -423,6 +485,10 @@ document.addEventListener('submit', async ev => {
     const id = S.editing || doc(collection(db, 'employees')).id, old = S.emps[id] || {};
     const data = { name, role: String(fd.get('role') || '').trim(), salary: Math.max(0, +fd.get('salary') || 0), phone: String(fd.get('phone') || '').trim(), joined: String(fd.get('joined') || ''), code: old.code || newCode(), uid: old.uid || '' };
     try { await setDoc(doc(db, 'employees', id), data, { merge: true }); toast(S.editing ? 'Saved.' : name + ' added. Their link code is ' + data.code + '.'); S.editing = null; render(); } catch (e) { fail(e); }
+  } else if (f.id === 'raiseForm') {
+    const e = S.emps[S.raising]; if (!e) return; const r = raiseCalc(e, fd); if (!r) return toast('Enter a value and a start month.');
+    const raises = [...(e.raises || []).filter(x => x.from !== r.from), { ...r, at: Date.now() }];
+    try { await setDoc(doc(db, 'employees', e.id), { raises }, { merge: true }); toast(`${e.name}: ${fmt(r.salary)} from ${monthName(r.from)}.`); f.reset(); } catch (err) { fail(err); }
   } else if (f.id === 'setForm') {
     const lat = +fd.get('lat'), lng = +fd.get('lng'), radius = Math.max(30, +fd.get('radius') || 150), maxAcc = Math.max(10, +fd.get('maxAcc') || 150);
     if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return toast('Enter a valid latitude and longitude.');
@@ -439,7 +505,7 @@ document.addEventListener('submit', async ev => {
   }
 });
 $('#signout').addEventListener('click', () => signOut(auth));
-function route() { const h = location.hash.slice(1); S.view = ['mark', 'register', 'salary', 'staff', 'notices', 'settings'].includes(h) ? h : 'mark'; S.editing = null; S.ask = null; render(); }
+function route() { const h = location.hash.slice(1); S.view = ['mark', 'calendar', 'register', 'salary', 'staff', 'notices', 'settings'].includes(h) ? h : 'mark'; S.editing = null; S.raising = null; S.ask = null; render(); }
 addEventListener('hashchange', route);
 setInterval(() => { if (!document.activeElement || !document.activeElement.matches('input,textarea,select')) render(); }, 60000);
 
