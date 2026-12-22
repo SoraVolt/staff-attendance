@@ -28,8 +28,9 @@ service cloud.firestore {
         && d.acc <= o.maxAcc;
     }
 
+    // Office location and pay rules: only the owner and linked employees.
     match /settings/{id} {
-      allow read: if signedIn();
+      allow read: if isOwner() || isMember();
       allow write: if isOwner();
     }
 
@@ -39,10 +40,24 @@ service cloud.firestore {
     }
 
     // Each person's own link request (code), and which notices they have seen.
+    // A new code can be tried at most once a minute, so codes cannot be guessed,
+    // and the email shown to the owner is always the account's real email.
+    function validLink() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['code', 'at', 'name', 'email', 'seen'])
+        && d.code is string && d.code.size() == 6
+        && d.name is string && d.name.size() <= 100
+        && d.email == request.auth.token.get('email', '')
+        && (!('seen' in d) || d.seen is map);
+    }
     match /links/{uid} {
       allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
-      allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['code', 'at', 'name', 'email', 'seen']);
+      allow create: if signedIn() && request.auth.uid == uid && validLink()
+        && request.resource.data.at == request.time;
+      allow update: if signedIn() && request.auth.uid == uid && validLink()
+        && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen'])
+          || (request.resource.data.at == request.time
+            && request.time > resource.data.at + duration.value(60, 's')));
       allow delete: if isOwner();
     }
 

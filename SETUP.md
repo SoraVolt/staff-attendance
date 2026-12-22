@@ -87,3 +87,11 @@ GitHub Pages is free only for **public** repositories. The code contains no pass
 ## Costs
 
 Firebase's free plan (Spark) covers a small business easily: 50,000 reads and 20,000 writes a day. You won't be charged unless you upgrade the plan yourself.
+
+## Google sign-in
+
+1. Firebase console → **Build → Authentication → Sign-in method** → **Add new provider** → **Google**.
+2. Switch on **Enable**, choose your email as the **support email**, and click **Save**.
+3. `soravolt.github.io` must be listed under **Authentication → Settings → Authorized domains** (it already is).
+
+Employees then tap **Continue with Google** and enter their link code, the same as with an email account.

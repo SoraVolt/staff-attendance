@@ -1,6 +1,6 @@
 import { firebaseConfig, OWNER_EMAIL, USE_EMULATOR } from './config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFirestore, doc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* ---------- helpers ---------- */
@@ -48,7 +48,9 @@ function fail(e) { console.error(e); toast(e && e.code === 'permission-denied' ?
 function sub(ref, fn, list = subs) { list.push(onSnapshot(ref, fn, e => { console.error(e); if (e.code === 'permission-denied') toast('Access refused for some records.'); })); }
 function stop(list) { list.splice(0).forEach(u => u()); }
 function normSet(d) { return { biz: d.biz || '', cur: d.cur || '₹', off: Array.isArray(d.off) ? d.off.map(Number) : [0], fullH: +d.fullH || 6, halfH: d.halfH != null ? +d.halfH : 3, office: d.office || null }; }
-function punchFrom(d) { const x = d.data({ serverTimestamps: 'estimate' }); return { ...x, id: d.id, at: x.at && x.at.toMillis ? x.at.toMillis() : Date.now() }; }
+// The day and month are worked out from the server's time, never from what the phone sent.
+function punchFrom(d) { const x = d.data({ serverTimestamps: 'estimate' }), at = x.at && x.at.toMillis ? x.at.toMillis() : Date.now(), t = ymd(new Date(at)); return { ...x, id: d.id, at, sent: x.month, month: t.slice(0, 7), day: t.slice(8) }; }
+const realPunches = (s, m) => s.docs.map(punchFrom).filter(p => p.month === m);
 
 /* ---------- calculations ---------- */
 function monthInfo(m) {
@@ -107,7 +109,7 @@ function startOwner() {
 function watchMonth() {
   stop(monthSubs); const m = month(); S.att = {}; S.punches = [];
   sub(query(collection(db, 'att'), where('month', '==', m)), s => { S.att = {}; s.forEach(d => { const x = d.data(); S.att[x.empId] = x; }); render(); }, monthSubs);
-  sub(query(collection(db, 'punches'), where('month', '==', m)), s => { S.punches = s.docs.map(punchFrom); render(); }, monthSubs);
+  sub(query(collection(db, 'punches'), where('month', '==', m)), s => { S.punches = realPunches(s, m); render(); }, monthSubs);
 }
 const linking = new Set();
 async function doLinks() {
@@ -290,12 +292,12 @@ function vSettings() {
 /* ---------- employee ---------- */
 function startEmployee() {
   const uid = S.user.uid;
-  sub(doc(db, 'settings', 'main'), s => { if (s.exists()) S.set = normSet(s.data()); render(); });
   sub(doc(db, 'links', uid), s => { S.me.link = s.exists() ? s.data() : null; markSeen(); render(); });
   sub(doc(db, 'members', uid), s => { const id = s.exists() ? s.data().empId : null; if (id !== S.me.empId) { S.me.empId = id; watchMe(); } render(); });
 }
 function watchMe() {
   stop(meSubs); S.me.emp = null; S.me.att = null; S.me.punches = []; const id = S.me.empId; if (!id) return;
+  sub(doc(db, 'settings', 'main'), s => { if (s.exists()) S.set = normSet(s.data()); render(); }, meSubs);
   sub(doc(db, 'employees', id), s => { S.me.emp = s.exists() ? { ...s.data(), id } : null; render(); }, meSubs);
   sub(query(collection(db, 'notices'), orderBy('at', 'desc'), limit(50)), s => { S.notices = s.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id })); markSeen(); render(); }, meSubs);
   watchMeMonth();
@@ -304,7 +306,7 @@ let meMonthSubs = [];
 function watchMeMonth() {
   stop(meMonthSubs); const m = S.me.month, uid = S.user.uid; S.me.att = null; S.me.punches = [];
   sub(doc(db, 'att', S.me.empId + '_' + m), s => { S.me.att = s.exists() ? s.data() : null; render(); }, meMonthSubs);
-  sub(query(collection(db, 'punches'), where('uid', '==', uid), where('month', '==', m)), s => { S.me.punches = s.docs.map(punchFrom); render(); }, meMonthSubs);
+  sub(query(collection(db, 'punches'), where('uid', '==', uid), where('month', '==', m)), s => { S.me.punches = realPunches(s, m); render(); }, meMonthSubs);
 }
 let seenBusy = false;
 async function markSeen() {
@@ -384,7 +386,8 @@ function vMe() {
 /* ---------- auth ---------- */
 function vAuth() {
   const md = S.authMode;
-  return `<div class="auth"><div class="authbrand"><img src="icon-192.png" alt=""><div><b>Attendance &amp; Payroll</b><span>Sign in to check in, see attendance and salary</span></div></div><div class="card"><div class="tabs2"><button data-act="amode" data-v="in" aria-pressed="${md === 'in'}">Sign in</button><button data-act="amode" data-v="up" aria-pressed="${md === 'up'}">Create account</button></div>
+  return `<div class="auth"><div class="authbrand"><img src="logo.png" alt=""><div><b>Attendance &amp; Payroll</b><span>Sign in to check in, see attendance and salary</span></div></div><div class="card"><div class="tabs2"><button data-act="amode" data-v="in" aria-pressed="${md === 'in'}">Sign in</button><button data-act="amode" data-v="up" aria-pressed="${md === 'up'}">Create account</button></div>
+    ${md !== 'reset' ? `<button type="button" class="gbtn" data-act="google"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google</button><div class="or"><span>or use email</span></div>` : ''}
     <form id="authForm">${md === 'up' ? '<label>Your full name<input name="name" required autocomplete="name"></label>' : ''}
     <label>Email<input name="email" type="email" required autocomplete="email"></label>
     ${md !== 'reset' ? `<label>Password${md === 'up' ? ' (at least 6 characters)' : ''}<input name="pw" type="password" required minlength="6" autocomplete="${md === 'up' ? 'new-password' : 'current-password'}"></label>` : ''}
@@ -397,7 +400,7 @@ function vVerify() {
   return `<div class="auth"><h2>Verify your email</h2><p>We sent a link to <b>${esc(S.user.email)}</b>. Open it, then come back and tap the button. This proves you are the owner.</p>
     <div class="grp"><button class="pri" data-act="verified">I've verified</button><button data-act="resend">Send the email again</button></div></div>`;
 }
-const authMsg = c => ({ 'auth/invalid-credential': 'Wrong email or password.', 'auth/wrong-password': 'Wrong email or password.', 'auth/user-not-found': 'No account with that email.', 'auth/email-already-in-use': 'That email already has an account. Sign in instead.', 'auth/weak-password': 'Use a password of at least 6 characters.', 'auth/invalid-email': 'That email address looks wrong.', 'auth/too-many-requests': 'Too many tries. Wait a minute and try again.', 'auth/network-request-failed': 'No internet connection.' }[c] || 'Something went wrong. Try again.');
+const authMsg = c => ({ 'auth/invalid-credential': 'Wrong email or password.', 'auth/wrong-password': 'Wrong email or password.', 'auth/user-not-found': 'No account with that email.', 'auth/email-already-in-use': 'That email already has an account. Sign in instead.', 'auth/weak-password': 'Use a password of at least 6 characters.', 'auth/invalid-email': 'That email address looks wrong.', 'auth/too-many-requests': 'Too many tries. Wait a minute and try again.', 'auth/network-request-failed': 'No internet connection.', 'auth/popup-closed-by-user': 'Google sign-in was closed before it finished.', 'auth/cancelled-popup-request': 'Google sign-in was closed before it finished.', 'auth/account-exists-with-different-credential': 'This email already has a password account. Sign in with your password.', 'auth/operation-not-allowed': 'Google sign-in is not switched on yet. Ask your employer.', 'auth/unauthorized-domain': 'This website is not allowed for Google sign-in yet. Ask your employer.' }[c] || 'Something went wrong. Try again.');
 
 /* ---------- render ---------- */
 function render() {
@@ -427,6 +430,11 @@ function setDate(ds) { const old = month(); S.date = ds; if (month() !== old && 
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = b.dataset.id, e = S.emps[id];
   if (a === 'amode') { S.authMode = b.dataset.v; render(); }
+  else if (a === 'google') {
+    const gp = new GoogleAuthProvider(); gp.setCustomParameters({ prompt: 'select_account' }); const er = $('#authErr'); if (er) er.textContent = '';
+    try { await signInWithPopup(auth, gp); }
+    catch (err) { if (err.code === 'auth/popup-blocked') { try { await signInWithRedirect(auth, gp); } catch (e2) { if (er) er.textContent = authMsg(e2.code); } } else if (er) er.textContent = authMsg(err.code); }
+  }
   else if (a === 'verified') { await S.user.reload(); await S.user.getIdToken(true); if (S.user.emailVerified) { startOwner(); render(); } else toast('Not verified yet. Open the link in the email first.'); }
   else if (a === 'resend') { try { await sendEmailVerification(S.user); toast('Sent. Check your inbox and spam folder.'); } catch (err) { toast(authMsg(err.code)); } }
   else if (a === 'in' || a === 'out') punch(a);
@@ -519,7 +527,7 @@ document.addEventListener('submit', async ev => {
     try { await addDoc(collection(db, 'notices'), { title, body: String(fd.get('body') || '').trim(), imp: !!fd.get('imp'), at: serverTimestamp() }); f.reset(); toast('Notice sent.'); } catch (e) { fail(e); }
   } else if (f.id === 'linkForm') {
     const code = String(fd.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length !== 6) return toast('The code has 6 letters and numbers.');
-    try { await setDoc(doc(db, 'links', S.user.uid), { code, at: serverTimestamp(), name: S.user.displayName || '', email: S.user.email || '' }, { merge: true }); toast('Code sent. You\'ll be connected when your employer opens their app.'); } catch (e) { fail(e); }
+    try { await setDoc(doc(db, 'links', S.user.uid), { code, at: serverTimestamp(), name: S.user.displayName || '', email: S.user.email || '' }, { merge: true }); toast('Code sent. You\'ll be connected when your employer opens their app.'); } catch (e) { if (e.code === 'permission-denied') toast('Please wait a minute before trying another code.'); else fail(e); }
   }
 });
 $('#signout').addEventListener('click', () => signOut(auth));
