@@ -119,6 +119,11 @@ Employees then tap **Continue with Google** and enter their link code, the same 
 
 To publish later changes: in Cloud Shell, `cd staff-attendance && git pull`, then run the deploy line again.
 
+## Field staff
+
+When adding or editing an employee, set **Works** to **In the field (marked by you)**. They don't check in;
+you mark them on the Today page. **Mark the rest absent** marks everyone not yet marked or checked in.
+
 ## Check-in verification (free)
 
 In the app: **Settings → Check-in verification**. Each can be switched on or off any time.
@@ -127,6 +132,10 @@ In the app: **Settings → Check-in verification**. Each can be switched on or o
   30 seconds). Open it from **Open the office code screen** on your own phone, or put a spare phone or
   tablet at the office: type a spare Gmail address under **Office screen account**, then sign in on
   that device with **Continue with Google**. It only ever shows the code. Keep it plugged in.
+- **Computer check-in:** office staff check in on their own office computer. Once, on that computer,
+  the employee opens the app, signs in and taps **Register this computer**; you approve it on the
+  **Employees** page. Every day at the office they tap **Get code** on their phone (it checks they are at
+  the office) and type the code on their computer within 5 minutes.
 - **I confirm each check-in:** check-ins wait on the Today page until you tap **Confirm** or **Reject**.
 
 These need the latest `firestore.rules` published (the deploy above does it, or paste them by hand).
