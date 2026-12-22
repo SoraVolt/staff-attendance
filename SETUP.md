@@ -95,3 +95,39 @@ Firebase's free plan (Spark) covers a small business easily: 50,000 reads and 20
 3. `soravolt.github.io` must be listed under **Authentication → Settings → Authorized domains** (it already is).
 
 Employees then tap **Continue with Google** and enter their link code, the same as with an email account.
+
+## Office internet check (optional)
+
+Only a server can see which internet connection a phone is using, so this part runs on
+Firebase's servers (Cloud Functions). That needs the **Blaze (pay as you go)** plan. A small
+team stays inside the free allowance, so it normally costs nothing, but a card is required.
+
+1. Firebase console → bottom-left **Spark plan → Upgrade** → choose **Blaze** and add a card.
+   Tip: in Google Cloud Billing → Budgets, set a budget of ₹100 to get an email if costs ever start.
+2. Open **https://console.cloud.google.com/?cloudshell=true** with the same Google account.
+   A terminal opens at the bottom of the page. Paste these one at a time and press Enter:
+
+   ```bash
+   git clone https://github.com/SoraVolt/staff-attendance.git
+   ```
+   ```bash
+   cd staff-attendance
+   ```
+   ```bash
+   npx firebase-tools@13 login --no-localhost
+   ```
+   (Open the link it shows, sign in, copy the code back into the terminal.)
+   ```bash
+   npx firebase-tools@13 deploy --only functions,firestore:rules --project staff-attendance-b3af8
+   ```
+   The first deploy takes 3–5 minutes. Answer **y** if asked to enable anything.
+   This also publishes the latest security rules, so you no longer paste them by hand.
+3. In the app, go to **Settings → Office internet check**. While connected to the office Wi-Fi,
+   tap **Add the internet I'm on now** (once from your phone, once from a computer), then tick
+   **Require the office internet for check-in**.
+
+If your internet provider changes your office's address (common unless you have a "static IP"),
+check-ins will be refused and the message shows the employee's address. Add the new address the
+same way, or ask your provider for a static IP.
+
+To update later after changes: in Cloud Shell, `cd staff-attendance && git pull` and run the deploy line again.

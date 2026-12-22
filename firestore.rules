@@ -29,6 +29,15 @@ service cloud.firestore {
     }
 
     // Office location and pay rules: only the owner and linked employees.
+    // If the owner switched on the office internet check, a check-in also needs a pass
+    // from the server, given only when the phone was on the office internet in the last 2 minutes.
+    function netOk() {
+      let n = get(/databases/$(database)/documents/settings/main).data.get('net', {});
+      let pass = /databases/$(database)/documents/netpass/$(request.auth.uid);
+      return n.get('on', false) != true
+        || (exists(pass) && get(pass).data.at > request.time - duration.value(120, 's'));
+    }
+
     match /settings/{id} {
       allow read: if isOwner() || isMember();
       allow write: if isOwner();
@@ -82,8 +91,14 @@ service cloud.firestore {
         && request.resource.data.empId == myEmpId()
         && request.resource.data.at == request.time
         && request.resource.data.type in ['in', 'out']
-        && (request.resource.data.type == 'out' || inOffice(request.resource.data));
+        && (request.resource.data.type == 'out' || (inOffice(request.resource.data) && netOk()));
       allow update, delete: if isOwner();
+    }
+
+    // Office internet passes. Only the server writes these.
+    match /netpass/{uid} {
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+      allow write: if false;
     }
 
     match /notices/{id} {

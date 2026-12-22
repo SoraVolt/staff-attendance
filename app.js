@@ -1,6 +1,7 @@
 import { firebaseConfig, OWNER_EMAIL, USE_EMULATOR } from './config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
 import { getFirestore, doc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* ---------- helpers ---------- */
@@ -29,13 +30,13 @@ if (String(firebaseConfig.apiKey).startsWith('PASTE')) {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
-if (USE_EMULATOR) { connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); connectFirestoreEmulator(db, '127.0.0.1', 8080); }
+const db = getFirestore(app), fns = getFunctions(app, 'asia-south1');
+if (USE_EMULATOR) { connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); connectFirestoreEmulator(db, '127.0.0.1', 8080); connectFunctionsEmulator(fns, '127.0.0.1', 5001); }
 
 /* ---------- state ---------- */
 const S = {
   user: null, owner: false, loaded: false, view: 'mark', date: ymd(new Date()), authMode: 'in',
-  set: { biz: '', cur: '₹', off: [0], fullH: 6, halfH: 3, office: null },
+  set: { biz: '', cur: '₹', off: [0], fullH: 6, halfH: 3, office: null, net: { on: false, ips: [] } },
   emps: {}, att: {}, punches: [], links: {}, notices: [],
   me: { link: undefined, empId: undefined, emp: null, att: null, punches: [], month: ymd(new Date()).slice(0, 7), newIds: null },
   busy: null, geoMsg: '', geoBad: false, office: null
@@ -47,7 +48,9 @@ const fmt = (v, cur) => { cur = cur || S.set.cur; return cur + '\u00a0' + Math.r
 function fail(e) { console.error(e); toast(e && e.code === 'permission-denied' ? 'Not allowed: the server refused this change.' : 'Could not save. Check your connection and try again.'); }
 function sub(ref, fn, list = subs) { list.push(onSnapshot(ref, fn, e => { console.error(e); if (e.code === 'permission-denied') toast('Access refused for some records.'); })); }
 function stop(list) { list.splice(0).forEach(u => u()); }
-function normSet(d) { return { biz: d.biz || '', cur: d.cur || '₹', off: Array.isArray(d.off) ? d.off.map(Number) : [0], fullH: +d.fullH || 6, halfH: d.halfH != null ? +d.halfH : 3, office: d.office || null }; }
+function normSet(d) { return { biz: d.biz || '', cur: d.cur || '₹', off: Array.isArray(d.off) ? d.off.map(Number) : [0], fullH: +d.fullH || 6, halfH: d.halfH != null ? +d.halfH : 3, office: d.office || null, net: { on: !!(d.net && d.net.on), ips: (d.net && Array.isArray(d.net.ips)) ? d.net.ips : [] } }; }
+// Asks the server which internet connection this phone is on, and whether it is the office's.
+async function checkNet() { const r = await httpsCallable(fns, 'checkNet')(); return r.data; }
 // The day and month are worked out from the server's time, never from what the phone sent.
 function punchFrom(d) { const x = d.data({ serverTimestamps: 'estimate' }), at = x.at && x.at.toMillis ? x.at.toMillis() : Date.now(), t = ymd(new Date(at)); return { ...x, id: d.id, at, sent: x.month, month: t.slice(0, 7), day: t.slice(8) }; }
 const realPunches = (s, m) => s.docs.map(punchFrom).filter(p => p.month === m);
@@ -286,7 +289,16 @@ function vSettings() {
     <label>Hours for a full day<input name="fullH" type="number" min="0.5" max="24" step="0.5" value="${S.set.fullH}"></label><label>Hours for a half day<input name="halfH" type="number" min="0" max="24" step="0.5" value="${S.set.halfH}"></label></div>
     <p class="sub" style="margin:14px 0 6px">Weekly off days (paid, not counted as working days)</p>
     <div class="days">${DAYN.map((n, i) => `<label><input type="checkbox" name="off" value="${i}" ${S.set.off.includes(i) ? 'checked' : ''}>${n}</label>`).join('')}</div>
-    <p style="margin-top:16px"><button class="pri">Save settings</button></p></form>`;
+    <p style="margin-top:16px"><button class="pri">Save settings</button></p></form>` + vNet();
+}
+function vNet() {
+  const n = S.set.net, ips = n.ips;
+  return `<section class="card" style="margin-top:18px"><h2>Office internet check</h2>
+    <p class="sub" style="margin-bottom:12px">When this is on, check-in also needs the phone to be on your office internet (Wi-Fi), not mobile data. Stand in the office, connect to the office Wi-Fi, and add its address. Add it from a phone and from a computer, as they can show different addresses.</p>
+    ${ips.length ? `<ul class="raises">${ips.map(ip => `<li><span>Office internet</span><b style="font-family:ui-monospace,monospace;font-size:14px">${esc(ip)}</b><button type="button" data-act="delIp" data-v="${esc(ip)}">${S.ask === 'ip' + ip ? 'Confirm remove' : 'Remove'}</button></li>`).join('')}</ul>` : '<p class="note">No office internet added yet.</p>'}
+    <div class="grp" style="margin-top:12px"><button type="button" data-act="addIp">${S.busy === 'ip' ? 'Checking…' : 'Add the internet I\'m on now'}</button>
+    <label class="tog"><input type="checkbox" data-act="netOn" ${n.on ? 'checked' : ''} ${ips.length ? '' : 'disabled'}> Require the office internet for check-in</label></div>
+    ${S.netMsg ? `<p class="sub" style="margin-top:10px" role="status">${esc(S.netMsg)}</p>` : ''}</section>`;
 }
 
 /* ---------- employee ---------- */
@@ -332,11 +344,20 @@ async function punch(type) {
     S.geoMsg = acc > o.maxAcc ? `Your location isn't precise enough (±${acc} m). Turn on precise location, step near a window, and try again.` : `You're about ${fmtDist(dist)} from the office. Check-in only works within ${o.radius} m.`;
     return render();
   }
+  if (type === 'in' && S.set.net.on) {
+    S.geoMsg = 'Checking the office internet…'; render();
+    let r = null; try { r = await checkNet(); } catch (e) { console.error(e); }
+    if (!r || !r.ok) {
+      S.busy = null; S.geoBad = true;
+      S.geoMsg = !r ? 'Could not check the office internet. Check your connection and try again.' : `You're not on the office internet. Turn off mobile data, connect to the office Wi-Fi, and try again. (Your internet address: ${r.ip || 'unknown'})`;
+      return render();
+    }
+  }
   const now = new Date();
   try {
     await addDoc(collection(db, 'punches'), { uid: S.user.uid, empId: S.me.empId, type, at: serverTimestamp(), month: ymd(now).slice(0, 7), day: ymd(now).slice(8), lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, acc, dist, inside });
     S.geoBad = false; S.geoMsg = type === 'in' ? `Checked in · ${fmtDist(dist)} from the office` : (inside ? 'Checked out' : `Checked out ${fmtDist(dist)} away from the office`);
-  } catch (e) { console.error(e); S.geoBad = true; S.geoMsg = e.code === 'permission-denied' ? 'The server refused the check-in. Make sure you are at the office.' : 'Could not save. Check your internet and try again.'; }
+  } catch (e) { console.error(e); S.geoBad = true; S.geoMsg = e.code === 'permission-denied' ? (S.set.net.on ? 'The server refused the check-in. Make sure you are at the office and on the office Wi-Fi.' : 'The server refused the check-in. Make sure you are at the office.') : 'Could not save. Check your internet and try again.'; }
   S.busy = null; render();
 }
 function vMe() {
@@ -430,6 +451,22 @@ function setDate(ds) { const old = month(); S.date = ds; if (month() !== old && 
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = b.dataset.id, e = S.emps[id];
   if (a === 'amode') { S.authMode = b.dataset.v; render(); }
+  else if (a === 'addIp') {
+    S.busy = 'ip'; S.netMsg = ''; render();
+    try { const r = await checkNet(); const ip = r.ip; if (!ip) throw new Error('no ip');
+      if (S.set.net.ips.includes(ip)) S.netMsg = `This internet (${ip}) is already on the list.`;
+      else { await setDoc(doc(db, 'settings', 'main'), { net: { on: S.set.net.on, ips: [...S.set.net.ips, ip] } }, { merge: true }); S.netMsg = `Added ${ip}.`; } }
+    catch (e) { console.error(e); S.netMsg = 'The internet check is not set up on the server yet. Follow "Office internet check" in SETUP.md.'; }
+    S.busy = null; render();
+  }
+  else if (a === 'delIp') {
+    const ip = b.dataset.v; if (S.ask !== 'ip' + ip) { S.ask = 'ip' + ip; return render(); } S.ask = null;
+    const ips = S.set.net.ips.filter(x => x !== ip);
+    try { await setDoc(doc(db, 'settings', 'main'), { net: { on: S.set.net.on && ips.length > 0, ips } }, { merge: true }); } catch (e) { fail(e); }
+  }
+  else if (a === 'netOn') {
+    try { await setDoc(doc(db, 'settings', 'main'), { net: { on: b.checked && S.set.net.ips.length > 0, ips: S.set.net.ips } }, { merge: true }); toast(b.checked ? 'Check-in now needs the office internet.' : 'Office internet check switched off.'); } catch (e) { fail(e); }
+  }
   else if (a === 'google') {
     const gp = new GoogleAuthProvider(); gp.setCustomParameters({ prompt: 'select_account' }); const er = $('#authErr'); if (er) er.textContent = '';
     try { await signInWithPopup(auth, gp); }
@@ -521,7 +558,7 @@ document.addEventListener('submit', async ev => {
     const dLat = radius / 111320, dLng = radius / (111320 * Math.max(0.01, Math.cos(lat * Math.PI / 180)));
     const fullH = Math.max(0.5, +fd.get('fullH') || 6), halfH = Math.min(fullH, Math.max(0, +fd.get('halfH') || 0));
     const data = { biz: String(fd.get('biz') || '').trim(), cur: String(fd.get('cur') || '₹').trim() || '₹', off: fd.getAll('off').map(Number), fullH, halfH, office: { lat, lng, radius, maxAcc, dLat, dLng } };
-    try { await setDoc(doc(db, 'settings', 'main'), data); S.office = null; toast('Settings saved.'); } catch (e) { fail(e); }
+    try { await setDoc(doc(db, 'settings', 'main'), { ...data, net: S.set.net }); S.office = null; toast('Settings saved.'); } catch (e) { fail(e); }
   } else if (f.id === 'noticeForm') {
     const title = String(fd.get('title') || '').trim(); if (!title) return;
     try { await addDoc(collection(db, 'notices'), { title, body: String(fd.get('body') || '').trim(), imp: !!fd.get('imp'), at: serverTimestamp() }); f.reset(); toast('Notice sent.'); } catch (e) { fail(e); }
