@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0b0f14;--surf:#131a23;--soft:#1a222d;--ink:#e8edf3;--mute:#93a0b0;--rule:#26303d;--teal:#2dd4bf;--onteal:#04201c;--P:#34d399;--H:#fbbf24;--L:#60a5fa;--A:#f87171;--glow:0 0 0 1px rgba(45,212,191,.25),0 8px 30px rgba(0,0,0,.35)}
+:root{color-scheme:dark;--bg:#0b0e13;--surf:#12171e;--soft:#19202a;--ink:#e7ecf2;--mute:#8a96a5;--rule:#242c37;--teal:#2fb7a3;--onteal:#04211d;--P:#3ccf91;--H:#f2b440;--L:#5b9cf5;--A:#f06b6b;--glow:0 0 0 1px rgba(47,183,163,.22),0 10px 30px rgba(0,0,0,.35)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .band{padding:clamp(18px,3vw,36px) max(5vw,16px);max-width:1240px;margin:0 auto}
@@ -169,29 +169,132 @@ details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;alig
 .inst ol{margin:6px 0 0;padding-left:20px}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
 @media(max-width:600px){table{font-size:13px}.marks button{width:52px}.roll li{display:grid}.clock{grid-template-columns:1fr}.clock button{width:100%}}
+
+/* ---------- professional layer ---------- */
+body{font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+.app{display:grid;grid-template-columns:minmax(0,1fr);min-height:100vh}
+body.owner .app{grid-template-columns:248px minmax(0,1fr)}
+.side{display:none}
+body.owner .side{display:flex;flex-direction:column;position:sticky;top:0;height:100vh;background:#0e131a;border-right:1px solid var(--rule);padding:18px 12px}
+.brand{display:flex;gap:10px;align-items:center;padding:2px 8px 18px;margin-bottom:12px;border-bottom:1px solid var(--rule)}
+.brand img{width:36px;height:36px;border-radius:9px;flex:none}
+.brand b{display:block;font-size:15px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand span{display:block;font-size:12px;color:var(--mute)}
+.side nav{display:flex;flex-direction:column;gap:2px;margin:0}
+.side nav a{display:flex;align-items:center;gap:12px;padding:0 12px;min-height:40px;border-radius:8px;border:0;background:none;color:var(--mute);font-weight:500;font-size:14px}
+.side nav a svg{width:19px;height:19px;flex:none}
+.side nav a .sm{display:none}
+.side nav a:hover{background:var(--soft);color:var(--ink)}
+.side nav a[aria-current]{background:rgba(47,183,163,.13);color:var(--teal);border:0}
+.sidefoot{margin-top:auto;font-size:12px;color:var(--mute);padding:14px 8px 0;border-top:1px solid var(--rule)}
+header.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:16px max(3vw,16px);border-bottom:1px solid var(--rule);background:rgba(11,14,19,.88);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);position:sticky;top:0;z-index:5}
+header.topbar h1{font:700 21px/1.25 Inter,system-ui,sans-serif;letter-spacing:-.01em;margin:0}
+header.topbar .sub{font-size:13px;margin-top:2px}
+.acct{gap:10px;font-size:13px}
+#main.band{max-width:1200px;margin:0;padding:24px max(3vw,16px) 48px}
+footer{border-top:1px solid var(--rule)}
+footer .band{max-width:1200px;margin:0;padding:14px max(3vw,16px);font-size:14px}
+h2{font:600 17px/1.3 Inter,system-ui,sans-serif;letter-spacing:-.005em}
+button{border-radius:8px;min-height:40px;font-size:14px;padding:8px 14px;transition:background .15s,border-color .15s}
+button:hover:not(:disabled){border-color:#3a4554}
+button.pri{font-weight:600}
+button.pri:hover:not(:disabled){filter:brightness(1.08)}
+input,select,textarea{border-radius:8px;background:#0f141a}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--teal);box-shadow:0 0 0 3px rgba(47,183,163,.18)}
+label{font-size:13px;font-weight:500}
+.card{border-radius:12px;padding:20px;box-shadow:none}
+.card h2{margin-bottom:14px}
+.note{border-radius:10px;border:1px solid var(--rule);font-size:14px}
+.note.warn{border-left:3px solid var(--H)}
+.scroll{border:1px solid var(--rule);border-radius:12px;background:var(--surf)}
+.scroll table th{background:transparent;font-size:12px;font-weight:600;color:var(--mute);padding:12px 14px;border-bottom:1px solid var(--rule)}
+.scroll table td{padding:11px 14px}
+.scroll table tbody tr:hover td{background:rgba(255,255,255,.02)}
+.scroll table tr:last-child td{border-bottom:0}
+tfoot td{border-top:1px solid var(--rule);background:var(--soft)}
+.reg td:first-child,.reg th:first-child{background:var(--surf)}
+.reg th{padding:8px 2px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:12px;margin:0 0 18px}
+.kpi{background:var(--surf);border:1px solid var(--rule);border-radius:12px;padding:14px 16px}
+.kpi span{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--mute)}
+.kpi span i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.kpi b{display:block;font-size:26px;line-height:1.2;margin-top:4px;font-variant-numeric:tabular-nums}
+.kpi.live b{color:var(--teal)}
+.datebar{color:var(--mute);font-size:14px;margin:0 0 14px}
+.roll{border:1px solid var(--rule);border-radius:12px;background:var(--surf);overflow:hidden}
+.roll li{padding:12px 16px;border-bottom:1px solid var(--rule)}
+.roll li:last-child{border-bottom:0}
+.person{display:flex;gap:12px;align-items:center}
+.av{width:38px;height:38px;border-radius:50%;background:var(--soft);border:1px solid var(--rule);display:grid;place-items:center;font-size:13px;font-weight:700;color:var(--teal);flex:none}
+.who b{font-size:15px}.who span{font-size:13px}.who .time{font-size:13px;margin-top:2px}
+.marks{gap:0;border:1px solid var(--rule);border-radius:10px;overflow:hidden;background:#0f141a}
+.marks button{border:0;border-radius:0;border-right:1px solid var(--rule);width:54px;min-height:44px;background:transparent}
+.marks button:last-child{border-right:0}
+.marks button.auto{outline:2px dashed var(--mute);outline-offset:-5px}
+.chips li,.pill,.code{border-radius:6px}
+.stats div{border:1px solid var(--rule);background:var(--surf);border-radius:12px}
+.stats b{font-size:22px}
+.mcard,.tday,.pday,.ncard{border-radius:12px}
+.clock{border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.clock button{border-radius:12px;min-height:60px}
+.empty{background:var(--surf);border:1px dashed var(--rule);border-radius:12px;padding:44px 20px}
+.empty h2{margin-bottom:6px;color:var(--ink)}
+.auth{max-width:420px;margin:7vh auto 0}
+.authbrand{display:flex;gap:12px;align-items:center;margin-bottom:18px}
+.authbrand img{width:48px;height:48px;border-radius:12px}
+.authbrand b{display:block;font-size:20px;letter-spacing:-.01em}
+.authbrand span{color:var(--mute);font-size:14px}
+.tabs2{background:#0f141a;border:1px solid var(--rule);border-radius:10px;padding:4px;gap:4px}
+.tabs2 button{flex:1;border:0;min-height:38px;background:transparent}
+.tabs2 button[aria-pressed=true]{background:var(--soft);color:var(--ink);border:0}
+details summary{font-size:14px;color:var(--mute)}
+#toast{border-radius:8px;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+@media(max-width:900px){
+  body.owner .app{grid-template-columns:minmax(0,1fr)}
+  body.owner .side{position:fixed;inset:auto 0 0 0;height:auto;flex-direction:row;padding:4px 2px calc(4px + env(safe-area-inset-bottom));border-right:0;border-top:1px solid var(--rule);z-index:8;background:rgba(14,19,26,.96);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .brand,.sidefoot{display:none}
+  .side nav{flex-direction:row;width:100%;gap:0}
+  .side nav a{flex:1;flex-direction:column;justify-content:center;gap:3px;min-height:54px;padding:4px 0;font-size:10.5px;border-radius:8px}
+  .side nav a .lg{display:none}.side nav a .sm{display:inline}
+  .side nav a svg{width:21px;height:21px}
+  .side nav a[aria-current]{background:transparent}
+  body.owner{padding-bottom:70px}
+  body.owner #toast{bottom:calc(84px + env(safe-area-inset-bottom))}
+  header.topbar{padding:12px 16px}
+  header.topbar h1{font-size:19px}
+  #main.band{padding:18px 14px 40px}
+  .acct #who{display:none}
+}
+@media(max-width:600px){button{min-height:44px}.marks button{width:50px}.kpi b{font-size:22px}}
 </style>
 </head>
 <body>
-<header><div class="band">
-  <div class="top">
-    <div><h1 id="title">Attendance &amp; payroll</h1><p class="sub" id="status">Loading…</p></div>
-    <div class="acct"><button id="install" class="pri">Install app</button><span id="who"></span><button id="signout" hidden>Sign out</button></div>
+<div class="app">
+  <aside class="side" aria-label="Main menu">
+    <div class="brand"><img src="icon-192.png" alt=""><div><b id="brandName">Attendance</b><span>Attendance &amp; payroll</span></div></div>
+    <nav id="nav" hidden>
+      <a href="#mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="lg">Today</span><span class="sm">Today</span></a>
+      <a href="#calendar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span class="lg">Calendar</span><span class="sm">Calendar</span></a>
+      <a href="#register"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span class="lg">Monthly register</span><span class="sm">Register</span></a>
+      <a href="#salary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/></svg><span class="lg">Salary</span><span class="sm">Salary</span></a>
+      <a href="#staff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5c2 .6 3.2 2.5 3.5 5.5"/></svg><span class="lg">Employees</span><span class="sm">Staff</span></a>
+      <a href="#notices"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><span class="lg">Notices</span><span class="sm">Notices</span></a>
+      <a href="#settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span class="lg">Settings</span><span class="sm">Settings</span></a>
+    </nav>
+    <p class="sidefoot">Check-ins are verified by location and server time.</p>
+  </aside>
+  <div class="mainwrap">
+    <header class="topbar">
+      <div><h1 id="title">Attendance &amp; payroll</h1><p class="sub" id="status">Loading…</p></div>
+      <div class="acct"><button id="install" class="pri">Install app</button><span id="who"></span><button id="signout" hidden>Sign out</button></div>
+    </header>
+    <main class="band" id="main"><p class="sub">Loading…</p></main>
+    <footer><div class="band"><details><summary>Install this app on your phone</summary>
+    <div class="inst"><div><b>iPhone (Safari)</b><ol><li>Open this website in Safari.</li><li>Tap the Share button (square with an arrow).</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol></div>
+    <div><b>Android (Chrome)</b><ol><li>Open this website in Chrome.</li><li>Tap the ⋮ menu at the top right.</li><li>Choose <b>Install app</b> or <b>Add to Home screen</b>.</li></ol></div></div>
+    <p class="sub" style="margin-top:10px">It then opens full screen from its own icon, like any other app. Allow location when asked: check-in needs it.</p></details></div></footer>
   </div>
-  <nav id="nav" hidden>
-    <a href="#mark">Today</a>
-    <a href="#calendar">Calendar</a>
-    <a href="#register">Monthly register</a>
-    <a href="#salary">Salary</a>
-    <a href="#staff">Employees</a>
-    <a href="#notices">Notices</a>
-    <a href="#settings">Settings</a>
-  </nav>
-</div></header>
-<main class="band" id="main"><p class="sub">Loading…</p></main>
-<footer><div class="band"><details><summary>Install this app on your phone</summary>
-<div class="inst"><div><b>iPhone (Safari)</b><ol><li>Open this website in Safari.</li><li>Tap the Share button (square with an arrow).</li><li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol></div>
-<div><b>Android (Chrome)</b><ol><li>Open this website in Chrome.</li><li>Tap the ⋮ menu at the top right.</li><li>Choose <b>Install app</b> or <b>Add to Home screen</b>.</li></ol></div></div>
-<p class="sub" style="margin-top:10px">It then opens full screen from its own icon, like any other app. Allow location when asked: check-in needs it.</p></details></div></footer>
+</div>
 <div id="toast" role="status"></div>
 <script type="module" src="app.js"></script>
 <script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));</script>

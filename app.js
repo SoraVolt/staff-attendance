@@ -146,7 +146,7 @@ function vMark() {
       return `${hm(s.i)}–${s.o ? hm(s.o) : (isToday ? 'now' : '?')}${away}`;
     }).join(', ');
     const t = ses.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''}</span>` : '';
-    return `<li><div class="who"><b>${esc(e.name)}</b><span>${esc(e.role || '—')}${e.uid ? '' : ' · not linked'}</span>${t}</div>
+    return `<li><div class="person"><span class="av" aria-hidden="true">${esc(String(e.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(e.name)}</b><span>${esc(e.role || '—')}${e.uid ? '' : ' · not linked'}</span>${t}</div></div>
       <div class="marks" role="group" aria-label="Attendance for ${esc(e.name)}">${Object.keys(MK).map(k => `<button class="${k} ${!man && mk === k ? 'auto' : ''}" data-act="mark" data-id="${esc(e.id)}" data-v="${k}" aria-pressed="${man === k}" title="${!man && mk === k ? 'From check-in. Tap to confirm.' : ''}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>`;
   });
   return `<div class="bar"><div class="grp"><button data-act="day" data-v="-1" aria-label="Previous day">‹</button>
@@ -154,8 +154,10 @@ function vMark() {
     <button class="pri" data-act="allP" ${list.length ? '' : 'disabled'}>Mark everyone present</button></div>
     ${S.set.office ? '' : '<p class="note warn">Set your office location in <a href="#settings">Settings</a> so employees can check in.</p>'}
     ${isOff ? `<p class="note warn">${DAYN[d.getDay()]} is a weekly off. You can still mark people who worked.</p>` : ''}
-    <ul class="chips"><li>${d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</li>${isToday ? `<li>In office now <b>${inNow}</b></li>` : ''}
-    <li>Present <b>${c.P}</b></li><li>Half day <b>${c.H}</b></li><li>Leave <b>${c.L}</b></li><li>Absent <b>${c.A}</b></li></ul>
+    <div class="kpis">${isToday ? `<div class="kpi live"><span><i style="background:var(--teal)"></i>In office now</span><b>${inNow}</b></div>` : ''}
+    <div class="kpi"><span><i style="background:var(--P)"></i>Present</span><b>${c.P}</b></div><div class="kpi"><span><i style="background:var(--H)"></i>Half day</span><b>${c.H}</b></div>
+    <div class="kpi"><span><i style="background:var(--L)"></i>On leave</span><b>${c.L}</b></div><div class="kpi"><span><i style="background:var(--A)"></i>Absent</span><b>${c.A}</b></div>
+    <div class="kpi"><span><i style="background:var(--mute)"></i>Not marked</span><b>${list.length - c.P - c.H - c.L - c.A}</b></div></div>
     <ul class="roll">${rows.join('')}</ul>
     <p class="sub" style="margin-top:12px;font-size:14px">A dashed outline is the mark worked out from check-ins: ${S.set.fullH}h or more is present, ${S.set.halfH}h or more is a half day, less is absent. Tap any mark to set it yourself; your mark always wins. Tap it again to go back to automatic.</p>`;
 }
@@ -382,14 +384,14 @@ function vMe() {
 /* ---------- auth ---------- */
 function vAuth() {
   const md = S.authMode;
-  return `<div class="auth"><div class="tabs2"><button data-act="amode" data-v="in" aria-pressed="${md === 'in'}">Sign in</button><button data-act="amode" data-v="up" aria-pressed="${md === 'up'}">Create account</button></div>
+  return `<div class="auth"><div class="authbrand"><img src="icon-192.png" alt=""><div><b>Attendance &amp; Payroll</b><span>Sign in to check in, see attendance and salary</span></div></div><div class="card"><div class="tabs2"><button data-act="amode" data-v="in" aria-pressed="${md === 'in'}">Sign in</button><button data-act="amode" data-v="up" aria-pressed="${md === 'up'}">Create account</button></div>
     <form id="authForm">${md === 'up' ? '<label>Your full name<input name="name" required autocomplete="name"></label>' : ''}
     <label>Email<input name="email" type="email" required autocomplete="email"></label>
     ${md !== 'reset' ? `<label>Password${md === 'up' ? ' (at least 6 characters)' : ''}<input name="pw" type="password" required minlength="6" autocomplete="${md === 'up' ? 'new-password' : 'current-password'}"></label>` : ''}
     <button class="pri">${md === 'in' ? 'Sign in' : md === 'up' ? 'Create account' : 'Send reset link'}</button>
     ${md === 'in' ? '<p class="sub"><button type="button" class="link" data-act="amode" data-v="reset">Forgot password?</button></p>' : ''}
     ${md === 'reset' ? '<p class="sub"><button type="button" class="link" data-act="amode" data-v="in">Back to sign in</button></p>' : ''}
-    <p class="sub" id="authErr" role="alert"></p></form></div>`;
+    <p class="sub" id="authErr" role="alert"></p></form></div></div>`;
 }
 function vVerify() {
   return `<div class="auth"><h2>Verify your email</h2><p>We sent a link to <b>${esc(S.user.email)}</b>. Open it, then come back and tap the button. This proves you are the owner.</p>
@@ -401,10 +403,12 @@ const authMsg = c => ({ 'auth/invalid-credential': 'Wrong email or password.', '
 function render() {
   const u = S.user, owner = S.owner && u && u.emailVerified;
   $('#who').textContent = u ? u.email : ''; $('#signout').hidden = !u;
-  $('#nav').hidden = !owner;
+  $('#nav').hidden = !owner; document.body.classList.toggle('owner', !!owner);
+  $('#brandName').textContent = S.set.biz || 'Attendance';
   document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + S.view));
-  $('#title').textContent = S.set.biz ? S.set.biz : (u && !S.owner ? 'My attendance' : 'Attendance & payroll');
-  $('#status').textContent = !u ? 'Sign in to continue' : owner ? `${emps().length} employees` : S.owner ? 'Owner account' : 'Your attendance, check-ins and salary';
+  const T = { mark: ['Today', new Date(S.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })], calendar: ['Calendar', monthName(month())], register: ['Monthly register', monthName(month())], salary: ['Salary', monthName(month()) + ' payroll'], staff: ['Employees', emps().length + ' on the team'], notices: ['Notices', 'Announcements to your staff'], settings: ['Settings', 'Office location and pay rules'] };
+  const tt = owner ? (T[S.view] || T.mark) : !u ? ['Attendance & Payroll', 'Sign in to continue'] : S.owner ? ['Verify your email', 'Owner account'] : ['My attendance', S.set.biz || 'Your check-ins and salary'];
+  $('#title').textContent = tt[0]; $('#status').textContent = tt[1]; document.title = (owner ? tt[0] + ' · ' : '') + (S.set.biz || 'Attendance & Payroll');
   const f = document.activeElement && document.activeElement.id;
   let html;
   if (S.user === undefined) html = '<p class="sub">Loading…</p>';
