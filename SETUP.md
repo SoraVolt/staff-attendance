@@ -96,7 +96,32 @@ Firebase's free plan (Spark) covers a small business easily: 50,000 reads and 20
 
 Employees then tap **Continue with Google** and enter their link code, the same as with an email account.
 
+## New web address: rssattendance.web.app (free)
+
+1. Open **https://console.cloud.google.com/?cloudshell=true** with the same Google account
+   (Cloud Shell is free and needs no card). Paste these one at a time:
+   ```bash
+   git clone https://github.com/SoraVolt/staff-attendance.git
+   ```
+   ```bash
+   cd staff-attendance
+   ```
+   ```bash
+   npx firebase-tools@13 login --no-localhost
+   ```
+   ```bash
+   npx firebase-tools@13 hosting:sites:create rssattendance --project staff-attendance-b3af8
+   ```
+   ```bash
+   npx firebase-tools@13 deploy --only hosting,firestore:rules --project staff-attendance-b3af8
+   ```
+2. Firebase → **Authentication → Settings → Authorized domains** → add `rssattendance.web.app`.
+
+To publish later changes: in Cloud Shell, `cd staff-attendance && git pull`, then run the deploy line again.
+
 ## Office internet check (optional)
+
+Only on the paid Blaze plan. Set `NET_CHECK = true` in config.js first.
 
 Only a server can see which internet connection a phone is using, so this part runs on
 Firebase's servers (Cloud Functions). That needs the **Blaze (pay as you go)** plan. A small

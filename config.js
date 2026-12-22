@@ -15,3 +15,6 @@ export const OWNER_EMAIL = "owner-email-removed";
 
 // Used only for local testing with the Firebase emulator. Leave false.
 export const USE_EMULATOR = false;
+
+// Office internet check: needs Firebase's paid Blaze plan (see SETUP.md). Leave false on the free plan.
+export const NET_CHECK = false;

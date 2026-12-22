@@ -1,4 +1,4 @@
-import { firebaseConfig, OWNER_EMAIL, USE_EMULATOR } from './config.js';
+import { firebaseConfig, OWNER_EMAIL, USE_EMULATOR, NET_CHECK } from './config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
@@ -292,6 +292,7 @@ function vSettings() {
     <p style="margin-top:16px"><button class="pri">Save settings</button></p></form>` + vNet();
 }
 function vNet() {
+  if (!NET_CHECK) return '';
   const n = S.set.net, ips = n.ips;
   return `<section class="card" style="margin-top:18px"><h2>Office internet check</h2>
     <p class="sub" style="margin-bottom:12px">When this is on, check-in also needs the phone to be on your office internet (Wi-Fi), not mobile data. Stand in the office, connect to the office Wi-Fi, and add its address. Add it from a phone and from a computer, as they can show different addresses.</p>
@@ -344,7 +345,7 @@ async function punch(type) {
     S.geoMsg = acc > o.maxAcc ? `Your location isn't precise enough (±${acc} m). Turn on precise location, step near a window, and try again.` : `You're about ${fmtDist(dist)} from the office. Check-in only works within ${o.radius} m.`;
     return render();
   }
-  if (type === 'in' && S.set.net.on) {
+  if (type === 'in' && NET_CHECK && S.set.net.on) {
     S.geoMsg = 'Checking the office internet…'; render();
     let r = null; try { r = await checkNet(); } catch (e) { console.error(e); }
     if (!r || !r.ok) {
