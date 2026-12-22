@@ -118,10 +118,17 @@ team stays inside the free allowance, so it normally costs nothing, but a card i
    ```
    (Open the link it shows, sign in, copy the code back into the terminal.)
    ```bash
-   npx firebase-tools@13 deploy --only functions,firestore:rules --project staff-attendance-b3af8
+   npx firebase-tools@13 hosting:sites:create rssattendance --project staff-attendance-b3af8
+   ```
+   (This reserves the web address **rssattendance.web.app**. Only needed once.)
+   ```bash
+   npx firebase-tools@13 deploy --only hosting,functions,firestore:rules --project staff-attendance-b3af8
    ```
    The first deploy takes 3–5 minutes. Answer **y** if asked to enable anything.
-   This also publishes the latest security rules, so you no longer paste them by hand.
+   This publishes the app at **https://rssattendance.web.app**, the office internet check, and
+   the latest security rules (so you no longer paste them by hand).
+   Then in Firebase → **Authentication → Settings → Authorized domains**, add `rssattendance.web.app`
+   so sign-in works at the new address.
 3. In the app, go to **Settings → Office internet check**. While connected to the office Wi-Fi,
    tap **Add the internet I'm on now** (once from your phone, once from a computer), then tick
    **Require the office internet for check-in**.
