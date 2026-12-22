@@ -129,6 +129,9 @@ service cloud.firestore {
         // With confirmation switched on, a check-in waits until the owner confirms it.
         && (request.resource.data.type == 'out' || verify().get('confirm', false) != true
           || request.resource.data.get('needOk', false) == true);
+      // The owner can add or correct check-in and check-out times; these are marked as edited.
+      allow create: if isOwner() && request.resource.data.get('edited', false) == true
+        && request.resource.data.type in ['in', 'out'] && request.resource.data.at is timestamp;
       allow update, delete: if isOwner();
     }
 

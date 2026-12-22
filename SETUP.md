@@ -119,6 +119,18 @@ Employees then tap **Continue with Google** and enter their link code, the same 
 
 To publish later changes: in Cloud Shell, `cd staff-attendance && git pull`, then run the deploy line again.
 
+## First sign-in on each device
+
+The first time an employee signs in on a phone or computer, the app asks what the device is:
+**My phone** (allows location, checks the distance to the office, shows how to add it to the home screen)
+or **My office computer** (registers it for your approval). It asks only once per device;
+**Set up this device again** at the bottom of their page repeats it.
+
+## Correcting times
+
+On the Today page, **Edit times** next to an office employee lets you change when they came in or left,
+add a missing check-out or a whole entry, or delete a wrong one. Changed times are labelled "edited".
+
 ## Field staff
 
 When adding or editing an employee, set **Works** to **In the field (marked by you)**. They don't check in;

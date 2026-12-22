@@ -2,7 +2,7 @@ import { firebaseConfig, OWNER_EMAIL, USE_EMULATOR, NET_CHECK } from './config.j
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
-import { getFirestore, doc, getDoc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFirestore, Timestamp, doc, getDoc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -55,6 +55,7 @@ const UA = navigator.userAgent;
 const isDesktop = () => !/Android|iPhone|iPad|iPod|Mobile/i.test(UA) && !(/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
 const devName = () => (/Windows/.test(UA) ? 'Windows computer' : /CrOS/.test(UA) ? 'Chromebook' : /Macintosh/.test(UA) ? 'Mac' : /Linux/.test(UA) ? 'Linux computer' : 'Computer') + ' · ' + (/Edg\//.test(UA) ? 'Edge' : /Chrome\//.test(UA) ? 'Chrome' : /Firefox\//.test(UA) ? 'Firefox' : /Safari\//.test(UA) ? 'Safari' : 'browser');
 const randId = () => Array.from(crypto.getRandomValues(new Uint8Array(18)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
+const hhmm = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const isField = e => !!e && e.kind === 'field';
 const rand6 = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0');
 // Asks the server which internet connection this phone is on, and whether it is the office's.
@@ -163,11 +164,12 @@ function vMark() {
     const open = isOpen(all); if (isToday && open) inNow++;
     const st = all.map(s => {
       const away = s.pout && !s.pout.inside ? ` <span class="bad">(left from ${fmtDist(s.pout.dist)} away)</span>` : '';
-      return `${hm(s.i)}–${s.o ? hm(s.o) : (isToday ? 'now' : '?')}${away}${s.pin.via === 'pc' ? ' <span class="pill">computer</span>' : ''}${s.wait ? ' <span class="pill">waiting</span>' : ''}`;
+      return `${hm(s.i)}–${s.o ? hm(s.o) : (isToday ? 'now' : '?')}${away}${s.pin.via === 'pc' ? ' <span class="pill">computer</span>' : ''}${s.pin.edited || (s.pout && s.pout.edited) ? ' <span class="pill">edited</span>' : ''}${s.wait ? ' <span class="pill">waiting</span>' : ''}`;
     }).join(', ');
-    const t = isField(e) ? '<span class="time">Field · marked by you</span>' : all.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''}</span>` : '';
+    const ed = !isField(e) ? `<button type="button" class="link" data-act="editT" data-id="${esc(e.id)}">${S.editT === e.id ? 'Close' : all.length ? 'Edit times' : 'Add times'}</button>` : '';
+    const t = isField(e) ? '<span class="time">Field · marked by you</span>' : all.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''} ${ed}</span>` : ed ? `<span class="time">${ed}</span>` : '';
     return `${isField(e) && !isField(list[i - 1]) ? '<li class="grph">Field staff · marked by you</li>' : ''}<li><div class="person"><span class="av" aria-hidden="true">${esc(String(e.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(e.name)}</b><span>${esc(e.role || '—')}${e.uid ? '' : ' · not linked'}</span>${t}</div></div>
-      <div class="marks" role="group" aria-label="Attendance for ${esc(e.name)}">${Object.keys(MK).map(k => `<button class="${k} ${!man && mk === k ? 'auto' : ''}" data-act="mark" data-id="${esc(e.id)}" data-v="${k}" aria-pressed="${man === k}" title="${!man && mk === k ? 'From check-in. Tap to confirm.' : ''}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>`;
+      <div class="marks" role="group" aria-label="Attendance for ${esc(e.name)}">${Object.keys(MK).map(k => `<button class="${k} ${!man && mk === k ? 'auto' : ''}" data-act="mark" data-id="${esc(e.id)}" data-v="${k}" aria-pressed="${man === k}" title="${!man && mk === k ? 'From check-in. Tap to confirm.' : ''}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>${S.editT === e.id ? vTimes(e, all) : ''}`;
   });
   const pend = S.punches.filter(p => p.type === 'in' && p.needOk && p.ok === undefined).sort((a, b) => b.at - a.at);
   const pendH = pend.length ? `<section class="card pend"><h2>Check-ins waiting for you <span class="pill">${pend.length}</span></h2><ul class="plist">${pend.map(p => { const pe = S.emps[p.empId]; return `<li><span><b>${esc(pe ? pe.name : 'Unknown')}</b><span class="sub">${new Date(p.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ${p.via === 'pc' ? 'on office computer' : fmtDist(p.dist) + ' from the office'}</span></span><span class="grp"><button class="pri" data-act="okP" data-id="${esc(p.id)}" data-v="1">Confirm</button><button data-act="okP" data-id="${esc(p.id)}" data-v="0">Reject</button></span></li>`; }).join('')}</ul></section>` : '';
@@ -328,8 +330,83 @@ async function pcPunch(type) {
   } catch (e) { console.error(e); S.geoBad = true; S.geoMsg = e.code === 'permission-denied' ? 'The server refused the check-in. The code is wrong or older than 5 minutes: tap Get code on your phone again.' : 'Could not save. Check your internet and try again.'; }
   S.busy = null; render();
 }
+// One-time setup on each device: phone (location + home screen) or office computer (register it).
+const SETUP_KEY = 'att-device-setup';
+const setupDone = () => { try { return !!localStorage.getItem(SETUP_KEY); } catch (e) { return true; } };
+async function registerPc() {
+  const idv = randId();
+  try { await setDoc(doc(db, 'devices', idv), { uid: S.user.uid, empId: S.me.empId, name: devName(), at: serverTimestamp(), ok: false }); localStorage.setItem(DEV_KEY, idv); watchDev(); return true; }
+  catch (err) { fail(err); return false; }
+}
+async function testLocation() {
+  const o = S.set.office;
+  if (!navigator.geolocation) return { bad: true, t: 'This browser cannot share its location. Use Chrome on Android or Safari on iPhone.' };
+  try {
+    const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }));
+    const { latitude, longitude, accuracy } = pos.coords;
+    if (!o) return { t: 'Location works. Your employer has not set the office location yet.' };
+    const d = Math.round(haversine(latitude, longitude, o.lat, o.lng));
+    return { ok: true, t: `Location works. You are about ${fmtDist(d)} from the office (accuracy ±${Math.round(accuracy)} m).` };
+  } catch (e) { return { bad: true, t: e.code === 1 ? 'Location is blocked. Open your phone Settings, find this browser (or the app), allow Location (Precise), then tap Try again.' : 'Could not find your location. Turn on Location (GPS) and tap Try again.' }; }
+}
+function vSetup() {
+  const st = S.setup || { step: 'choose' }, desk = isDesktop(), pcOn = S.set.verify.pc;
+  let b = '';
+  if (st.step === 'choose') {
+    b = `<p>This is a one-time step on each phone or computer you use for attendance.</p><p class="sub" style="margin-bottom:14px">What is this device?</p>
+      <div class="choice"><button class="${desk ? '' : 'pri'}" data-act="setup" data-v="phone"><b>My phone</b><span>I check in here when I reach the office${pcOn ? ' and get my daily code' : ''}.</span></button>
+      <button class="${desk ? 'pri' : ''}" data-act="setup" data-v="pc"><b>My office computer</b><span>${pcOn ? 'I type the code from my phone here each day.' : 'I use this computer at the office.'}</span></button></div>
+      <p style="margin-top:14px"><button class="link" data-act="setup" data-v="skip">Skip for now</button></p>`;
+  } else if (st.step === 'phone') {
+    const l = st.loc || {};
+    b = `<ol class="steps"><li><b>Allow location</b><p class="${l.bad ? 'bad' : l.ok ? 'ok' : 'sub'}">${esc(l.t || l)}</p>${l.bad ? '<button data-act="setup" data-v="retry">Try again</button>' : ''}</li>
+      <li><b>Add the app to your home screen</b>${installEvt ? '<p class="sub">Tap the button to install it.</p><button class="pri" onclick="document.getElementById(\'install\').click()">Install app</button>' : /iPhone|iPad/.test(UA) ? '<p class="sub">In Safari, tap the Share button (square with an arrow), then <b>Add to Home Screen</b>.</p>' : '<p class="sub">In Chrome, tap the ⋮ menu at the top right, then <b>Install app</b> or <b>Add to Home screen</b>.</p>'}</li></ol>
+      <p style="margin-top:16px"><button class="pri" data-act="setup" data-v="done">Finish</button></p>`;
+  } else {
+    const d = S.me.dev;
+    b = `<ol class="steps"><li><b>Register this computer</b><p class="${d && d.ok ? 'ok' : 'sub'}">${!myDev() ? 'Registering…' : d === undefined ? 'Checking…' : d && d.ok ? 'Approved. You can check in on this computer.' : d ? 'Registered as "' + esc(d.name) + '". Your employer needs to approve it once.' : 'Not registered.'}</p></li>
+      <li><b>Keep the app handy</b><p class="sub">${installEvt ? 'Install it so it opens from your desktop: <button onclick="document.getElementById(\'install\').click()">Install app</button>' : 'Bookmark this page, or in Chrome/Edge use the install icon in the address bar.'}</p></li>
+      ${pcOn ? '<li><b>Every day</b><p class="sub">At the office, tap <b>Get code</b> on your phone and type the code here within 5 minutes.</p></li>' : ''}</ol>
+      <p style="margin-top:16px"><button class="pri" data-act="setup" data-v="done">Finish</button></p>`;
+  }
+  return `<section class="card setup"><h2>Set up this ${st.step === 'pc' ? 'computer' : st.step === 'phone' ? 'phone' : 'device'}</h2>${b}</section>`;
+}
 function pcLeftTxt() { const ms = Math.max(0, (S.pc ? S.pc.until : 0) - Date.now()), sec = Math.ceil(ms / 1000); return Math.floor(sec / 60) + ':' + pad(sec % 60); }
 setInterval(() => { if (!S.pc) return; if (S.pc.until <= Date.now()) { S.pc = null; render(); return; } const el = $('#pcLeft'); if (el) el.textContent = pcLeftTxt(); }, 1000);
+// The owner's editor for one employee's check-in and check-out times on the chosen day.
+function vTimes(e, all) {
+  const dl = new Date(S.date + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  return `<li class="tedit"><form id="timesForm" data-id="${esc(e.id)}"><p style="margin:0 0 10px"><b>Times for ${esc(e.name)} · ${dl}</b></p>
+    ${all.map((x, k) => `<div class="trow"><label>Came in<input type="time" name="i${k}" value="${hhmm(x.i)}" required></label><label>Left<input type="time" name="o${k}" value="${x.o ? hhmm(x.o) : ''}"></label><button type="button" data-act="delSes" data-id="${esc(e.id)}" data-v="${k}">${S.ask === 'ses' + k ? 'Confirm delete' : 'Delete'}</button></div>`).join('')}
+    <div class="trow"><label>${all.length ? 'Add another: came in' : 'Came in'}<input type="time" name="ni"></label><label>Left<input type="time" name="no"></label><span></span></div>
+    <p class="sub" style="margin:4px 0 10px">Leave "Left" empty if they have not left yet. Times you change are marked as edited for you and the employee.</p>
+    <div class="grp"><button class="pri">Save times</button><button type="button" data-act="editT" data-id="${esc(e.id)}">Cancel</button></div></form></li>`;
+}
+const tsAt = hm => Timestamp.fromDate(new Date(S.date + 'T' + hm));
+function punchBase(e, type, hm) { return { uid: e.uid || '', empId: e.id, type, at: tsAt(hm), month: S.date.slice(0, 7), day: S.date.slice(8), inside: true, dist: 0, edited: true }; }
+async function saveTimes(f) {
+  const e = S.emps[f.dataset.id]; if (!e) return;
+  const all = sessions(S.punches.filter(p => p.empId === e.id), true)[S.date.slice(8)] || [], fd = new FormData(f), bt = writeBatch(db); let n = 0;
+  const toMs = hm => new Date(S.date + 'T' + hm).getTime();
+  for (let k = 0; k < all.length; k++) {
+    const x = all[k], ni = String(fd.get('i' + k) || ''), no = String(fd.get('o' + k) || '');
+    if (!ni) return toast('Each entry needs the time they came in.');
+    if (no && toMs(no) < toMs(ni)) return toast('"Left" can\'t be before "Came in".');
+    if (hhmm(x.i) !== ni) { bt.set(doc(db, 'punches', x.pin.id), { at: tsAt(ni), edited: true }, { merge: true }); n++; }
+    if (x.pout && !no) { bt.delete(doc(db, 'punches', x.pout.id)); n++; }
+    else if (x.pout && hhmm(x.o) !== no) { bt.set(doc(db, 'punches', x.pout.id), { at: tsAt(no), edited: true }, { merge: true }); n++; }
+    else if (!x.pout && no) { bt.set(doc(collection(db, 'punches')), punchBase(e, 'out', no)); n++; }
+  }
+  const ni = String(fd.get('ni') || ''), no = String(fd.get('no') || '');
+  if (no && !ni) return toast('Add the time they came in too.');
+  if (ni) {
+    if (no && toMs(no) < toMs(ni)) return toast('"Left" can\'t be before "Came in".');
+    bt.set(doc(collection(db, 'punches')), punchBase(e, 'in', ni)); n++;
+    if (no) { bt.set(doc(collection(db, 'punches')), punchBase(e, 'out', no)); n++; }
+  }
+  if (!n) { S.editT = null; return render(); }
+  try { await bt.commit(); S.editT = null; toast('Times saved for ' + e.name + '.'); render(); } catch (err) { fail(err); }
+}
 // Office staff with no mark and no check-in on the chosen day.
 function restAbsent() {
   const day = S.date.slice(8);
@@ -481,6 +558,7 @@ function vMe() {
       <p class="sub" style="margin-bottom:12px">${l && l.code ? `You entered code <span class="code">${esc(l.code)}</span>. You'll be connected as soon as your employer opens their app. If the code was wrong, enter it again.` : 'Enter the 6-character link code your employer gave you.'}</p>
       <div class="grid"><label>Link code<input name="code" maxlength="6" autocomplete="off" style="text-transform:uppercase" required></label><button class="pri">Connect</button></div></form>`;
   }
+  if (S.me.emp && !isField(S.me.emp) && (S.setup || !setupDone())) return vSetup();
   const now = new Date(), td = ymd(now), dd = td.slice(8), curM = td.slice(0, 7), m = S.me.month, e = S.me.emp;
   const sbd = sessions(S.me.punches), sbdAll = sessions(S.me.punches, true), ses = m === curM ? (sbdAll[dd] || []) : [], open = isOpen(ses), last = ses[ses.length - 1];
   const pcMode = S.set.verify.pc && !isField(e), onPc = pcMode && !!myDev() && !!S.me.dev && S.me.dev.ok === true, pcValid = S.pc && S.pc.until > Date.now();
@@ -492,7 +570,7 @@ function vMe() {
     h += `<section class="clock"><div><p class="sub">${now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
       <p class="big">${open ? (last.wait ? 'Checked in · waiting for confirmation' : 'In office since ' + hm(last.i)) : ses.length ? 'Checked out' : 'Not checked in yet'}</p>
       <p style="margin:0">Time today: <b>${dur(sumMs(ses.filter(s => !s.wait), true))}</b></p>
-      ${ses.length ? `<ul class="ses">${ses.map(s => `<li>${hm(s.i)} – ${s.o ? hm(s.o) : 'now'}${s.wait ? ' · waiting' : ''}</li>`).join('')}</ul>` : ''}
+      ${ses.length ? `<ul class="ses">${ses.map(s => `<li>${hm(s.i)} – ${s.o ? hm(s.o) : 'now'}${s.wait ? ' · waiting' : ''}${s.pin.edited || (s.pout && s.pout.edited) ? ' · changed by employer' : ''}</li>`).join('')}</ul>` : ''}
       ${rejected ? '<p class="msg">⚠ Your employer did not accept a check-in today.</p>' : ''}
       ${!open && pcMode && !onPc ? `<p class="msg">At the office, tap <b>Get code</b>, then type the code on your office computer within 5 minutes.</p>${pcValid ? `<div class="pccode">${esc(S.pc.code.slice(0, 3))}<span></span>${esc(S.pc.code.slice(3))}</div><p class="sub">Type this on your office computer · valid for <b id="pcLeft">${pcLeftTxt()}</b></p>` : ''}` : ''}
       ${!open && onPc ? `<label class="ocl">Code from your phone<input id="pcIn" inputmode="numeric" maxlength="7" autocomplete="off" placeholder="Tap Get code on your phone" value="${esc(S.pcIn || '')}"></label>` : ''}
@@ -523,7 +601,7 @@ function vMe() {
     <p class="sub" style="margin-top:12px;font-size:14px">Days are marked from your check-ins (${S.set.fullH}h or more = present, ${S.set.halfH}h or more = half day). Your employer can correct any day. Absent and unmarked days are not paid.</p></div>
     ${(e.raises || []).length ? `<div class="card"><h2>Salary history</h2><ul class="raises"><li><span>Starting salary</span><b>${fmt(e.salary, cur)}</b></li>
     ${[...e.raises].sort((a, b) => a.from < b.from ? 1 : -1).map(x => `<li><span>From ${monthName(x.from)}</span><b>${fmt(x.salary, cur)}</b>${x.prev ? `<span class="up">+${fmt(x.salary - x.prev, cur)} (${(100 * (x.salary - x.prev) / x.prev).toFixed(1)}%)</span>` : ''}${x.from > curM ? '<span class="pill">upcoming</span>' : ''}${x.note ? `<span class="sub">${esc(x.note)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}`;
-  return h;
+  return h + (isField(e) ? '' : '<p class="sub" style="margin-top:20px"><button class="link" data-act="setup" data-v="again">Set up this device again</button></p>');
 }
 
 /* ---------- auth ---------- */
@@ -583,10 +661,14 @@ document.addEventListener('click', async ev => {
   }
   else if (a === 'getpc') punch('in', true);
   else if (a === 'pcin' || a === 'pcout') pcPunch(a === 'pcin' ? 'in' : 'out');
-  else if (a === 'regpc') {
-    const idv = randId();
-    try { await setDoc(doc(db, 'devices', idv), { uid: S.user.uid, empId: S.me.empId, name: devName(), at: serverTimestamp(), ok: false }); localStorage.setItem(DEV_KEY, idv); watchDev(); toast('Registered. Ask your employer to approve this computer.'); }
-    catch (err) { fail(err); }
+  else if (a === 'regpc') { if (await registerPc()) toast('Registered. Ask your employer to approve this computer.'); }
+  else if (a === 'setup') {
+    const v = b.dataset.v;
+    if (v === 'phone') { S.setup = { step: 'phone', loc: 'Checking your location…' }; render(); S.setup.loc = await testLocation(); render(); }
+    else if (v === 'pc') { S.setup = { step: 'pc' }; render(); if (!myDev() || S.me.dev === null) await registerPc(); render(); }
+    else if (v === 'retry') { S.setup.loc = 'Checking your location…'; render(); S.setup.loc = await testLocation(); render(); }
+    else if (v === 'again') { try { localStorage.removeItem(SETUP_KEY); } catch (e) { } S.setup = null; render(); }
+    else { try { localStorage.setItem(SETUP_KEY, v === 'done' ? (S.setup && S.setup.step) || 'done' : 'skipped'); } catch (e) { } S.setup = null; render(); }
   }
   else if (a === 'devOk') { try { await setDoc(doc(db, 'devices', id), { ok: true }, { merge: true }); toast('Computer approved.'); } catch (err) { fail(err); } }
   else if (a === 'devDel') {
@@ -599,6 +681,13 @@ document.addEventListener('click', async ev => {
     const m = month(), day = S.date.slice(8), bt = writeBatch(db);
     for (const x of rest) bt.set(doc(db, 'att', x.id + '_' + m), { empId: x.id, uid: x.uid || '', month: m, days: { [day]: 'A' } }, { merge: true });
     bt.commit().then(() => toast('Marked ' + rest.length + ' absent.')).catch(fail);
+  }
+  else if (a === 'editT') { S.editT = S.editT === id ? null : id; S.ask = null; render(); }
+  else if (a === 'delSes' && e) {
+    const k = +b.dataset.v; if (S.ask !== 'ses' + k) { S.ask = 'ses' + k; return render(); } S.ask = null;
+    const x = (sessions(S.punches.filter(p => p.empId === e.id), true)[S.date.slice(8)] || [])[k]; if (!x) return;
+    const bt = writeBatch(db); bt.delete(doc(db, 'punches', x.pin.id)); if (x.pout) bt.delete(doc(db, 'punches', x.pout.id));
+    try { await bt.commit(); toast('Entry deleted.'); } catch (err) { fail(err); }
   }
   else if (a === 'okP') {
     const ok = b.dataset.v === '1';
@@ -717,6 +806,7 @@ document.addEventListener('submit', async ev => {
   } else if (f.id === 'noticeForm') {
     const title = String(fd.get('title') || '').trim(); if (!title) return;
     try { await addDoc(collection(db, 'notices'), { title, body: String(fd.get('body') || '').trim(), imp: !!fd.get('imp'), at: serverTimestamp() }); f.reset(); toast('Notice sent.'); } catch (e) { fail(e); }
+  } else if (f.id === 'timesForm') { saveTimes(f);
   } else if (f.id === 'screenForm') {
     const screen = String(fd.get('screen') || '').trim().toLowerCase();
     if (screen && screen === OWNER_EMAIL.toLowerCase()) return toast('Use a different account from your own.');
@@ -743,7 +833,7 @@ onAuthStateChanged(auth, u => {
   S.user = u; S.owner = !!(u && u.email && u.email.toLowerCase() === OWNER_EMAIL.toLowerCase());
   S.loaded = false; S.emps = {}; S.att = {}; S.punches = []; S.links = {}; S.notices = [];
   S.me = { link: undefined, empId: undefined, emp: null, att: null, punches: [], month: ymd(new Date()).slice(0, 7), newIds: null };
-  S.screen = false; S.ocIn = ''; S.pcIn = ''; S.pc = null; S.devs = []; stop(devSubs);
+  S.screen = false; S.setup = null; S.ocIn = ''; S.pcIn = ''; S.pc = null; S.devs = []; stop(devSubs);
   if (u && S.owner && u.emailVerified) startOwner(); else if (u && !S.owner) { S.screen = undefined; checkScreen(u); }
   render();
 });
