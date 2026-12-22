@@ -163,8 +163,21 @@ function monthBar(extra) {
   return `<div class="bar"><div class="grp"><button data-act="mon" data-v="-1" aria-label="Previous month">‹</button><input type="month" id="month" value="${month()}" aria-label="Month"><button data-act="mon" data-v="1" aria-label="Next month">›</button></div>${extra || ''}</div>`;
 }
 function vRegister() {
+  const m = month(), info = monthInfo(m), [y, mo] = m.split('-').map(Number), first = new Date(y, mo - 1, 1).getDay(), today = ymd(new Date());
+  const toggle = `<div class="grp"><span class="sub">${info.w} working days</span><button data-act="regView" aria-pressed="${!S.regTable}">Calendar</button><button data-act="regView" data-v="t" aria-pressed="${!!S.regTable}">Table</button></div>`;
+  if (S.regTable) return vRegTable(toggle);
+  const cards = emps().map(e => {
+    const r = calc(e, S.att[e.id], empSessions(e), m);
+    return `<article class="mcard"><div class="mtop"><div><b>${esc(e.name)}</b><span class="sub">${esc(e.role || '')}</span></div><div class="mpay"><b>${fmt(r.net)}</b><span class="sub">${r.paid} / ${r.w} paid days</span></div></div>
+      <div class="mcnt"><span class="P">${r.c.P} P</span><span class="H">${r.c.H} H</span><span class="L">${r.c.L} L</span><span class="A">${r.c.A} A</span><span class="hrs">${r.ms ? dur(r.ms) : '0h'}</span></div>
+      <div class="mcal">${DAYN.map(d => `<i>${d[0]}</i>`).join('')}${'<span></span>'.repeat(first)}${r.marks.map(x => `<button class="mday ${x.mk || (x.off ? 'off' : '')} ${x.auto ? 'auto' : ''} ${m + '-' + x.dd === today ? 'today' : ''}" data-act="cyc" data-id="${esc(e.id)}" data-d="${x.dd}" title="${x.d}: ${x.mk ? MK[x.mk] : (x.off ? 'Weekly off' : 'Not marked')}${x.h ? ' · ' + dur(x.h) : ''}" aria-label="${esc(e.name)}, ${x.d}: ${x.mk ? MK[x.mk] : 'not marked'}">${x.d}</button>`).join('')}</div></article>`;
+  }).join('');
+  return monthBar(toggle) + `<div class="legend2"><span><i style="background:var(--P)"></i>Present</span><span><i style="background:var(--H)"></i>Half day</span><span><i style="background:var(--L)"></i>Paid leave</span><span><i style="background:var(--A)"></i>Absent</span><span>Dashed = from check-ins</span></div>
+    <div class="mcards">${cards}</div><p class="sub" style="font-size:14px;margin-top:14px">Tap any day to change it: P → H → L → A → automatic. Hover or long-press a day to see the hours.</p>`;
+}
+function vRegTable(toggle) {
   const m = month(), info = monthInfo(m);
-  return monthBar(`<span class="sub">${info.w} working days · tap a box: P → H → L → A → automatic · underlined = from check-ins</span>`) +
+  return monthBar(toggle) + `<p class="sub" style="font-size:14px;margin:-4px 0 12px">Tap a box: P → H → L → A → automatic · underlined = from check-ins</p>` +
     `<div class="scroll"><table class="reg"><thead><tr><th>Employee</th>${info.days.map(x => `<th class="${x.off ? 'off' : ''}">${x.d}<br>${DAYN[x.wd][0]}</th>`).join('')}<th>P</th><th>H</th><th>L</th><th>A</th><th>Hours</th></tr></thead><tbody>
     ${emps().map(e => { const r = calc(e, S.att[e.id], empSessions(e), m); return `<tr><td>${esc(e.name)}</td>${r.marks.map(x => `<td><button class="cell ${x.mk || (x.off ? 'off' : '')} ${x.auto ? 'auto' : ''}" data-act="cyc" data-id="${esc(e.id)}" data-d="${x.dd}" title="${x.h ? dur(x.h) : ''}" aria-label="${esc(e.name)}, day ${x.d}: ${x.mk ? MK[x.mk] : 'not marked'}${x.h ? ', ' + dur(x.h) : ''}">${x.mk}</button></td>`).join('')}
     <td class="t">${r.c.P}</td><td class="t">${r.c.H}</td><td class="t">${r.c.L}</td><td class="t">${r.c.A}</td><td class="t">${r.ms ? dur(r.ms) : '—'}</td></tr>`; }).join('')}</tbody></table></div>`;
@@ -425,6 +438,7 @@ document.addEventListener('click', async ev => {
     for (const x of emps()) if (!((S.att[x.id] || {}).days || {})[day]) { bt.set(doc(db, 'att', x.id + '_' + m), { empId: x.id, uid: x.uid || '', month: m, days: { [day]: 'P' } }, { merge: true }); n++; }
     if (n) bt.commit().then(() => toast('Marked ' + n + ' present.')).catch(fail);
   }
+  else if (a === 'regView') { S.regTable = b.dataset.v === 't'; render(); }
   else if (a === 'calDay') { S.date = b.dataset.v; location.hash = 'mark'; }
   else if (a === 'raise') { S.raising = id; S.editing = null; S.ask = null; render(); scrollTo({ top: 0 }); }
   else if (a === 'raiseClose') { S.raising = null; render(); }

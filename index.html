@@ -143,6 +143,22 @@ table th{background:var(--surf)}
 .raises li{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px 0;border-top:1px solid var(--rule);font-size:15px}
 .up{color:var(--P);font-weight:700}
 .pill{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;background:var(--soft);color:var(--mute)}
+[data-act=regView][aria-pressed=true]{background:var(--teal);color:var(--onteal);border-color:var(--teal)}
+.mcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}
+.mcard{background:var(--surf);border:1px solid var(--rule);border-radius:16px;padding:14px}
+.mtop{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.mtop b{display:block;font-size:16px}.mtop .sub{font-size:13px}
+.mpay{text-align:right}.mpay b{font-variant-numeric:tabular-nums}
+.mcnt{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0}
+.mcnt span{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;color:var(--onteal)}
+.mcnt .P{background:var(--P)}.mcnt .H{background:var(--H)}.mcnt .L{background:var(--L)}.mcnt .A{background:var(--A)}.mcnt .hrs{background:var(--soft);color:var(--mute)}
+.mcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.mcal i{font-style:normal;font-size:11px;color:var(--mute);text-align:center}
+.mday{aspect-ratio:1;min-height:0;padding:0;border-radius:8px;font-size:13px;font-weight:600;background:var(--soft);border:1px solid transparent;color:var(--ink)}
+.mday.off{background:transparent;border-color:var(--rule);color:var(--mute)}
+.mday.today{border-color:var(--teal);box-shadow:var(--glow)}
+.mday.P{background:var(--P);color:var(--onteal)}.mday.H{background:var(--H);color:var(--onteal)}.mday.L{background:var(--L);color:var(--onteal)}.mday.A{background:var(--A);color:var(--onteal)}
+.mday.auto{border:2px dashed rgba(0,0,0,.5)}
 @media(max-width:600px){.tday{min-height:64px;padding:4px 5px}.tday .cnt span{font-size:10px;padding:0 4px}.pday{min-height:58px;padding:4px 5px}.pday small{font-size:10px}}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;z-index:9}
 #toast.on{opacity:1}
