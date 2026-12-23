@@ -133,6 +133,14 @@ The in-charge can only mark **today**, only for their own field staff, and never
 On **Today**, a mark made by the in-charge shows "marked by …". You can change any mark; yours always wins.
 Paid leave can only be given by you.
 
+**No internet at the site?** The in-charge can still mark. Marks are saved on their phone and sent to you
+automatically when the internet comes back (they show "saved on phone · not sent yet" until then).
+For this, the in-charge must open the app **once with internet** first (so it is stored on the phone),
+keep it installed, and not clear the app's data. Marks are accepted up to 3 days late.
+
+When the in-charge takes site attendance, they are marked **present** themselves for that day
+(shown to you as "present · took site attendance"). You can change it like any other mark.
+
 ## Check-in verification (free)
 
 In the app: **Settings → Check-in verification**. Each can be switched on or off any time.

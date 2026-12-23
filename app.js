@@ -2,7 +2,7 @@ import { firebaseConfig, OWNER_UIDS, USE_EMULATOR, NET_CHECK } from './config.js
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
-import { getFirestore, Timestamp, doc, getDoc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, getDocFromCache, Timestamp, doc, getDoc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 // Never run inside another website's frame (stops click-tricks on the app).
 if (window.top !== window.self) { document.documentElement.innerHTML = ''; try { window.top.location = window.location.href; } catch (e) { } throw new Error('framed'); }
@@ -33,7 +33,12 @@ if (String(firebaseConfig.apiKey).startsWith('PASTE')) {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app), fns = getFunctions(app, 'asia-south1');
+// Keep a copy of the data on the device, so the app opens and marks can be taken with no internet;
+// changes made offline are sent automatically when the internet comes back.
+let db;
+try { db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+catch (e) { console.warn('offline storage unavailable', e); db = getFirestore(app); }
+const fns = getFunctions(app, 'asia-south1');
 if (USE_EMULATOR) { connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); connectFirestoreEmulator(db, '127.0.0.1', 8080); connectFunctionsEmulator(fns, '127.0.0.1', 5001); }
 
 /* ---------- state ---------- */
@@ -194,7 +199,9 @@ function vMark() {
       return `${hm(s.i)}–${s.o ? hm(s.o) : (isToday ? 'now' : '?')}${away}${s.pin.via === 'pc' ? ' <span class="pill">computer</span>' : ''}${s.pin.edited || (s.pout && s.pout.edited) ? ' <span class="pill">edited</span>' : ''}${s.wait ? ' <span class="pill">waiting</span>' : ''}`;
     }).join(', ');
     const ed = !isField(e) ? `<button type="button" class="link" data-act="editT" data-id="${esc(e.id)}">${S.editT === e.id ? 'Close' : all.length ? 'Edit times' : 'Add times'}</button>` : '';
-    const ic = isField(e) && e.inch && S.emps[e.inch], t = isField(e) ? `<span class="time">${ic ? 'Field · site in-charge: ' + esc(ic.name) : 'Field · marked by you'}${fromSite(e.id, day) ? ' <span class="pill">marked by ' + esc(ic ? ic.name.split(' ')[0] : 'in-charge') + '</span>' : ''}</span>` : all.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''} ${ed}</span>` : ed ? `<span class="time">${ed}</span>` : '';
+    const ic = isField(e) && e.inch && S.emps[e.inch], selfSite = fromSite(e.id, day) && (S.site[e.id] || {}).inch === e.id;
+    const sitePill = !fromSite(e.id, day) ? '' : selfSite ? ' <span class="pill">present · took site attendance</span>' : ' <span class="pill">marked by ' + esc(ic ? ic.name.split(' ')[0] : 'in-charge') + '</span>';
+    const t = isField(e) ? `<span class="time">${ic ? 'Field · site in-charge: ' + esc(ic.name) : 'Field · marked by you'}${sitePill}</span>` : selfSite && !all.length ? `<span class="time">${sitePill.trim()}</span>` : all.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''} ${ed}</span>` : ed ? `<span class="time">${ed}</span>` : '';
     return `${isField(e) && !isField(list[i - 1]) ? '<li class="grph">Field staff</li>' : ''}<li><div class="person"><span class="av" aria-hidden="true">${esc(String(e.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(e.name)}</b><span>${esc(e.role || '—')}${e.uid ? '' : ' · not linked'}</span>${t}</div></div>
       <div class="marks" role="group" aria-label="Attendance for ${esc(e.name)}">${Object.keys(MK).map(k => `<button class="${k} ${!man && mk === k ? 'auto' : ''}" data-act="mark" data-id="${esc(e.id)}" data-v="${k}" aria-pressed="${man === k}" title="${!man && mk === k ? 'From check-in. Tap to confirm.' : ''}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>${S.editT === e.id ? vTimes(e, all) : ''}`;
   });
@@ -490,7 +497,7 @@ async function tickCode() {
 }
 async function checkScreen(u) {
   try {
-    const s = await getDoc(doc(db, 'settings', 'main')), v = s.exists() && s.data().verify;
+    const r = doc(db, 'settings', 'main'), s = await (navigator.onLine ? getDoc(r) : getDocFromCache(r)), v = s.exists() && s.data().verify;
     if (S.user !== u) return;
     if (v && v.screen && v.screen === String(u.email || '').toLowerCase()) {
       S.screen = true; sub(doc(db, 'settings', 'main'), x => { if (x.exists()) S.set = normSet(x.data()); render(); }); return render();
@@ -530,22 +537,29 @@ let crewSubs = [];
 function watchCrew() {
   stop(crewSubs); S.me.cmarks = {}; const c = S.me.crew; if (!c || !c.staff) return;
   const m = ymd(new Date()).slice(0, 7);
-  for (const id in c.staff) sub(doc(db, 'site', id + '_' + m), s => { S.me.cmarks[id] = s.exists() ? (s.data().days || {}) : {}; render(); }, crewSubs, () => {});
+  S.me.cpend = {};
+  for (const id in c.staff) crewSubs.push(onSnapshot(doc(db, 'site', id + '_' + m), { includeMetadataChanges: true }, s => { S.me.cmarks[id] = s.exists() ? (s.data().days || {}) : {}; S.me.cpend[id] = s.metadata.hasPendingWrites; render(); }, () => {}));
 }
 function vCrew() {
   const c = S.me.crew; if (!c || !c.staff || !Object.keys(c.staff).length) return '';
   const now = new Date(), dd = ymd(now).slice(8), list = Object.entries(c.staff).sort((a, b) => a[1].name.localeCompare(b[1].name));
-  const done = list.filter(([id]) => (S.me.cmarks[id] || {})[dd]).length;
+  const done = list.filter(([id]) => (S.me.cmarks[id] || {})[dd]).length, pend = list.filter(([id]) => S.me.cpend[id]).length;
+  const net = !navigator.onLine ? `<p class="note warn"><b>No internet.</b> You can still mark attendance. It is saved on this phone and sent to your employer automatically when the internet comes back. Keep the app installed and don't clear its data until then.</p>`
+    : pend ? '<p class="note">Sending saved marks to your employer…</p>' : '';
   return `<section class="card"><h2>Site attendance · ${now.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} <span class="pill">${done} of ${list.length} marked</span></h2>
-    <p class="sub">You are the site in-charge for these field staff. Mark today's attendance. Your employer can see and change it.</p>
-    <ul class="roll">${list.map(([id, x]) => { const v = (S.me.cmarks[id] || {})[dd] || ''; return `<li><div class="person"><span class="av" aria-hidden="true">${esc(String(x.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(x.name)}</b></div></div>
+    <p class="sub">You are the site in-charge for these field staff. Mark today's attendance. Your employer can see and change it. You are marked present when you take attendance.</p>${net}
+    <ul class="roll">${list.map(([id, x]) => { const v = (S.me.cmarks[id] || {})[dd] || ''; return `<li><div class="person"><span class="av" aria-hidden="true">${esc(String(x.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(x.name)}</b>${v ? `<span class="time">${S.me.cpend[id] ? '<span class="pill">saved on phone · not sent yet</span>' : '<span class="ok">✓ sent</span>'}</span>` : ''}</div></div>
       <div class="marks" role="group" aria-label="Attendance for ${esc(x.name)}">${['P', 'H', 'A'].map(k => `<button class="${k}" data-act="cmark" data-id="${esc(id)}" data-v="${k}" aria-pressed="${v === k}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>`; }).join('')}</ul></section>`;
 }
 async function crewMark(id, v) {
   const c = S.me.crew, x = c && c.staff && c.staff[id]; if (!x) return;
   const td = ymd(new Date()), m = td.slice(0, 7), dd = td.slice(8), cur = (S.me.cmarks[id] || {})[dd];
-  try { await setDoc(doc(db, 'site', id + '_' + m), { empId: id, uid: x.uid || '', month: m, inch: S.me.empId, days: { [dd]: cur === v ? deleteField() : v } }, { merge: true }); }
-  catch (err) { console.error(err); toast(err && err.code === 'permission-denied' ? 'Not allowed. You can only mark today, for the staff you are in charge of.' : 'Could not save. Check your connection and try again.'); }
+  const bad = err => { console.error(err); toast(err && err.code === 'permission-denied' ? 'A mark was refused: an in-charge can only mark their own field staff, within 3 days.' : 'Could not save a mark. Try again.'); };
+  // Not awaited: with no internet the mark is saved on the phone straight away and sent later.
+  setDoc(doc(db, 'site', id + '_' + m), { empId: id, uid: x.uid || '', month: m, inch: S.me.empId, days: { [dd]: cur === v ? deleteField() : v } }, { merge: true }).catch(bad);
+  // Taking site attendance marks the in-charge present for the day.
+  if (cur !== v && !((S.me.site || {}).days || {})[dd] && !((S.me.attRaw || {}).days || {})[dd] && m === S.me.month)
+    setDoc(doc(db, 'site', S.me.empId + '_' + m), { empId: S.me.empId, uid: S.user.uid, month: m, inch: S.me.empId, days: { [dd]: 'P' } }, { merge: true }).catch(e => console.warn('self mark', e));
 }
 let devSubs = [];
 function watchDev() {
@@ -890,6 +904,7 @@ document.addEventListener('submit', async ev => {
 $('#signout').addEventListener('click', () => signOut(auth));
 function route() { const h = location.hash.slice(1); S.view = ['mark', 'calendar', 'register', 'salary', 'staff', 'notices', 'settings', 'code'].includes(h) ? h : 'mark'; S.editing = null; S.raising = null; S.ask = null; render(); }
 addEventListener('hashchange', route);
+addEventListener('online', () => render()); addEventListener('offline', () => render());
 setInterval(() => { if (!document.activeElement || !document.activeElement.matches('input,textarea,select')) render(); }, 60000);
 
 /* ---------- install button (Android / desktop Chrome) ---------- */

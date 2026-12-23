@@ -173,21 +173,36 @@ service cloud.firestore {
       allow write: if isOwner();
     }
     // Marks made by a site in-charge, kept apart from the owner's own marks (which always win).
-    // An in-charge can only mark their own field staff, only for today (India time), only P, H or A.
+    // An in-charge can only mark their own field staff with P, H or A, for one day at a time.
+    // Marks made with no internet are sent later, so a day up to 3 days back (India time) is accepted.
+    function moOf(t) { return string(t.year()) + '-' + (t.month() < 10 ? '0' : '') + string(t.month()); }
+    function dkOf(t) { return (t.day() < 10 ? '0' : '') + string(t.day()); }
+    function oneRecentDay(d, ch) {
+      let t = request.time + duration.value(330, 'm');
+      let t1 = t - duration.value(1, 'd');
+      let t2 = t - duration.value(2, 'd');
+      let t3 = t - duration.value(3, 'd');
+      return (d.month == moOf(t) && ch.hasOnly([dkOf(t)]))
+        || (d.month == moOf(t1) && ch.hasOnly([dkOf(t1)]))
+        || (d.month == moOf(t2) && ch.hasOnly([dkOf(t2)]))
+        || (d.month == moOf(t3) && ch.hasOnly([dkOf(t3)]));
+    }
     function siteOk(id) {
       let d = request.resource.data;
-      let t = request.time + duration.value(330, 'm');
-      let mo = string(t.year()) + '-' + (t.month() < 10 ? '0' : '') + string(t.month());
-      let dk = (t.day() < 10 ? '0' : '') + string(t.day());
-      let emp = get(/databases/$(database)/documents/employees/$(d.empId)).data;
       let old = resource == null ? {} : resource.data.get('days', {});
+      let emp = get(/databases/$(database)/documents/employees/$(d.empId)).data;
       return isMember()
         && d.keys().hasOnly(['empId', 'uid', 'month', 'inch', 'days'])
-        && id == d.empId + '_' + d.month && d.month == mo
-        && emp.get('kind', '') == 'field' && emp.get('inch', '') == myEmpId() && d.inch == myEmpId()
-        && d.uid == emp.get('uid', '')
-        && d.days is map && d.days.diff(old).affectedKeys().hasOnly([dk])
-        && (!(dk in d.days) || d.days[dk] in ['P', 'H', 'A']);
+        && id == d.empId + '_' + d.month
+        && d.days is map && d.days.diff(old).affectedKeys().size() == 1
+        && oneRecentDay(d, d.days.diff(old).affectedKeys())
+        && d.inch == myEmpId()
+        && ((emp.get('kind', '') == 'field' && emp.get('inch', '') == myEmpId()
+            && d.uid == emp.get('uid', '') && d.days.values().hasOnly(['P', 'H', 'A']))
+          // The in-charge themselves: marked present (only) when they take site attendance.
+          || (d.empId == myEmpId() && d.uid == request.auth.uid
+            && exists(/databases/$(database)/documents/crews/$(myEmpId()))
+            && d.days.diff(old).removedKeys().size() == 0 && d.days.values().hasOnly(['P'])));
     }
     match /site/{id} {
       allow read: if isOwner() || (signedIn() && (resource == null || resource.data.uid == request.auth.uid
