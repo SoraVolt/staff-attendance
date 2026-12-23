@@ -4,6 +4,9 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWith
 import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
 import { getFirestore, Timestamp, doc, getDoc, setDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit, onSnapshot, serverTimestamp, writeBatch, getDocs, deleteField, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
+// Never run inside another website's frame (stops click-tricks on the app).
+if (window.top !== window.self) { document.documentElement.innerHTML = ''; try { window.top.location = window.location.href; } catch (e) { } throw new Error('framed'); }
+
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -365,12 +368,12 @@ function vSetup() {
   } else if (st.step === 'phone') {
     const l = st.loc || {};
     b = `<ol class="steps"><li><b>Allow location</b><p class="${l.bad ? 'bad' : l.ok ? 'ok' : 'sub'}">${esc(l.t || l)}</p>${l.bad ? '<button data-act="setup" data-v="retry">Try again</button>' : ''}</li>
-      <li><b>Add the app to your home screen</b>${installEvt ? '<p class="sub">Tap the button to install it.</p><button class="pri" onclick="document.getElementById(\'install\').click()">Install app</button>' : /iPhone|iPad/.test(UA) ? '<p class="sub">In Safari, tap the Share button (square with an arrow), then <b>Add to Home Screen</b>.</p>' : '<p class="sub">In Chrome, tap the ⋮ menu at the top right, then <b>Install app</b> or <b>Add to Home screen</b>.</p>'}</li></ol>
+      <li><b>Add the app to your home screen</b>${installEvt ? '<p class="sub">Tap the button to install it.</p><button class="pri" data-act="install">Install app</button>' : /iPhone|iPad/.test(UA) ? '<p class="sub">In Safari, tap the Share button (square with an arrow), then <b>Add to Home Screen</b>.</p>' : '<p class="sub">In Chrome, tap the ⋮ menu at the top right, then <b>Install app</b> or <b>Add to Home screen</b>.</p>'}</li></ol>
       <p style="margin-top:16px"><button class="pri" data-act="setup" data-v="done">Finish</button></p>`;
   } else {
     const d = S.me.dev;
     b = `<ol class="steps"><li><b>Register this computer</b><p class="${S.regErr ? 'bad' : d && d.ok ? 'ok' : 'sub'}">${S.regErr ? esc(S.regErr) + '</p><button data-act="setup" data-v="pc">Try again</button><p>' : !myDev() ? 'Registering…' : d === undefined ? 'Checking…' : d && d.ok ? 'Approved. You can check in on this computer.' : d ? 'Registered as "' + esc(d.name) + '". Your employer needs to approve it once.' : 'Not registered.'}</p></li>
-      <li><b>Keep the app handy</b><p class="sub">${installEvt ? 'Install it so it opens from your desktop: <button onclick="document.getElementById(\'install\').click()">Install app</button>' : 'Bookmark this page, or in Chrome/Edge use the install icon in the address bar.'}</p></li>
+      <li><b>Keep the app handy</b><p class="sub">${installEvt ? 'Install it so it opens from your desktop: <button data-act="install">Install app</button>' : 'Bookmark this page, or in Chrome/Edge use the install icon in the address bar.'}</p></li>
       ${pcOn ? '<li><b>Every day</b><p class="sub">At the office, tap <b>Get code</b> on your phone and type the code here within 5 minutes.</p></li>' : ''}</ol>
       <p style="margin-top:16px"><button class="pri" data-act="setup" data-v="done">Finish</button></p>`;
   }
@@ -657,6 +660,7 @@ function setDate(ds) { const old = month(); S.date = ds; if (month() !== old && 
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = b.dataset.id, e = S.emps[id];
   if (a === 'amode') { S.authMode = b.dataset.v; render(); }
+  else if (a === 'install') $('#install').click();
   else if (a === 'vCode' || a === 'vConfirm') {
     const k = a === 'vCode' ? 'code' : 'confirm', on = b.checked;
     try { await setDoc(doc(db, 'settings', 'main'), { verify: { [k]: on } }, { merge: true }); toast(k === 'code' ? (on ? 'Office code on. Keep the office code screen open at the office.' : 'Office code switched off.') : (on ? 'Check-ins now need your confirmation.' : 'Check-ins now count without confirmation.')); } catch (err) { fail(err); }
@@ -828,6 +832,7 @@ setInterval(() => { if (!document.activeElement || !document.activeElement.match
 
 /* ---------- install button (Android / desktop Chrome) ---------- */
 let installEvt = null;
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#install').style.display = 'inline-flex'; });
 $('#install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#install').style.display = 'none'; });
 
