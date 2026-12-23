@@ -335,8 +335,13 @@ const SETUP_KEY = 'att-device-setup';
 const setupDone = () => { try { return !!localStorage.getItem(SETUP_KEY); } catch (e) { return true; } };
 async function registerPc() {
   const idv = randId();
+  S.regErr = '';
   try { await setDoc(doc(db, 'devices', idv), { uid: S.user.uid, empId: S.me.empId, name: devName(), at: serverTimestamp(), ok: false }); localStorage.setItem(DEV_KEY, idv); watchDev(); return true; }
-  catch (err) { fail(err); return false; }
+  catch (err) {
+    console.error(err);
+    S.regErr = err && err.code === 'permission-denied' ? 'The server refused to register this computer. Ask your employer to publish the latest security rules in Firebase (Firestore Database → Rules), then try again.' : 'Could not reach the server. Check the internet connection, then try again.';
+    toast(S.regErr); render(); return false;
+  }
 }
 async function testLocation() {
   const o = S.set.office;
@@ -364,7 +369,7 @@ function vSetup() {
       <p style="margin-top:16px"><button class="pri" data-act="setup" data-v="done">Finish</button></p>`;
   } else {
     const d = S.me.dev;
-    b = `<ol class="steps"><li><b>Register this computer</b><p class="${d && d.ok ? 'ok' : 'sub'}">${!myDev() ? 'Registering…' : d === undefined ? 'Checking…' : d && d.ok ? 'Approved. You can check in on this computer.' : d ? 'Registered as "' + esc(d.name) + '". Your employer needs to approve it once.' : 'Not registered.'}</p></li>
+    b = `<ol class="steps"><li><b>Register this computer</b><p class="${S.regErr ? 'bad' : d && d.ok ? 'ok' : 'sub'}">${S.regErr ? esc(S.regErr) + '</p><button data-act="setup" data-v="pc">Try again</button><p>' : !myDev() ? 'Registering…' : d === undefined ? 'Checking…' : d && d.ok ? 'Approved. You can check in on this computer.' : d ? 'Registered as "' + esc(d.name) + '". Your employer needs to approve it once.' : 'Not registered.'}</p></li>
       <li><b>Keep the app handy</b><p class="sub">${installEvt ? 'Install it so it opens from your desktop: <button onclick="document.getElementById(\'install\').click()">Install app</button>' : 'Bookmark this page, or in Chrome/Edge use the install icon in the address bar.'}</p></li>
       ${pcOn ? '<li><b>Every day</b><p class="sub">At the office, tap <b>Get code</b> on your phone and type the code here within 5 minutes.</p></li>' : ''}</ol>
       <p style="margin-top:16px"><button class="pri" data-act="setup" data-v="done">Finish</button></p>`;
