@@ -10,8 +10,9 @@ export const firebaseConfig = {
   appId: "1:119043050421:web:a160efe786ad4bde13e7fc"
 };
 
-// 2. The owner's email, in lowercase. It must match the email in firestore.rules.
-export const OWNER_EMAIL = "owner-email-removed";
+// 2. The owner's account IDs: Firebase console → Authentication → Users → "User UID".
+//    They must match the IDs in firestore.rules. They are not secret.
+export const OWNER_UIDS = ["jo7dEdKIJpQQIejn2xwI1V8lMKl1"];
 
 // Used only for local testing with the Firebase emulator. Leave false.
 export const USE_EMULATOR = false;

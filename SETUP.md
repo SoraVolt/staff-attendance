@@ -30,13 +30,16 @@ The setup takes about 20 minutes.
 5. **Add the security rules.**
    1. In Firestore, open the **Rules** tab.
    2. Delete everything in the box and paste in the whole of `firestore.rules` from this project.
-   3. Replace `owner@example.com` with the owner's email address, in lowercase.
+   3. Replace the IDs inside `isOwner()` with the owner's account IDs (see step 7).
    4. Click **Publish**.
 6. **Register the web app.**
    1. Click the ⚙ gear next to *Project Overview* and choose **Project settings**.
    2. Under *Your apps*, click the **</>** (Web) icon, enter a nickname and click **Register app**. Do not tick Firebase Hosting.
    3. You'll see a block of code containing `const firebaseConfig = { apiKey: ..., ... }`. Copy those values into `config.js`. These values are not secret.
-7. In `config.js`, set `OWNER_EMAIL` to the same email you put in the rules, in lowercase.
+7. Sign in to the app once as the owner (Google or email). Then in the Firebase console open
+   **Authentication → Users**, copy your **User UID**, and put it in `OWNER_UIDS` in `config.js` and in
+   `isOwner()` in `firestore.rules` (publish the rules again). Using the ID instead of an email keeps
+   your email out of the public code.
 
 ## Step 2: Put the app online (GitHub Pages)
 

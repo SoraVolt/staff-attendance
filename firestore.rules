@@ -1,17 +1,15 @@
 rules_version = '2';
 
 // Security rules for the Attendance & Payroll app.
-// The owner email below must match OWNER_EMAIL in config.js.
+// The owner account IDs below must match OWNER_UIDS in config.js.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
 
-    // The owner is the one email below, and only after it has been verified.
+    // The owner's accounts, by Firebase User UID (Authentication → Users).
     function isOwner() {
-      return signedIn()
-        && request.auth.token.email == 'owner-email-removed'
-        && request.auth.token.email_verified == true;
+      return signedIn() && request.auth.uid in ['jo7dEdKIJpQQIejn2xwI1V8lMKl1'];
     }
 
     function memberDoc() { return /databases/$(database)/documents/members/$(request.auth.uid); }

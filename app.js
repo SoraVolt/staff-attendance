@@ -1,4 +1,4 @@
-import { firebaseConfig, OWNER_EMAIL, USE_EMULATOR, NET_CHECK } from './config.js';
+import { firebaseConfig, OWNER_UIDS, USE_EMULATOR, NET_CHECK } from './config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendPasswordResetEmail, updateProfile, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFunctions, httpsCallable, connectFunctionsEmulator } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
@@ -633,7 +633,7 @@ const authMsg = c => ({ 'auth/invalid-credential': 'Wrong email or password.', '
 
 /* ---------- render ---------- */
 function render() {
-  const u = S.user, owner = S.owner && u && u.emailVerified;
+  const u = S.user, owner = S.owner && u;
   $('#who').textContent = u ? u.email : ''; $('#signout').hidden = !u;
   $('#nav').hidden = !owner; document.body.classList.toggle('owner', !!owner);
   if (u && ((owner && S.view === 'code') || S.screen === true)) startCode(); else if (codeTimer) stopCode();
@@ -646,7 +646,6 @@ function render() {
   let html;
   if (S.user === undefined) html = '<p class="sub">Loading…</p>';
   else if (!u) html = vAuth();
-  else if (S.owner && !u.emailVerified) html = vVerify();
   else if (!S.owner) html = S.screen === undefined ? '<p class="sub">Loading…</p>' : S.screen ? vCode() : vMe();
   else if (!S.loaded) html = '<p class="sub">Loading…</p>';
   else if (!emps().length && !['staff', 'settings', 'notices'].includes(S.view)) html = `<div class="empty"><h2>No employees yet</h2><p>Set your office location, then add your staff and their monthly salary.</p><p class="grp" style="justify-content:center"><a href="#settings"><button class="pri">Office location</button></a><a href="#staff"><button>Add employees</button></a></p></div>`;
@@ -794,7 +793,7 @@ document.addEventListener('submit', async ev => {
     try {
       if (S.authMode === 'in') await signInWithEmailAndPassword(auth, email, pw);
       else if (S.authMode === 'reset') { await sendPasswordResetEmail(auth, email); err.textContent = 'Reset link sent. Check your email.'; }
-      else { const c = await createUserWithEmailAndPassword(auth, email, pw); await updateProfile(c.user, { displayName: String(fd.get('name') || '').trim() }); if (email.toLowerCase() === OWNER_EMAIL.toLowerCase()) await sendEmailVerification(c.user); render(); }
+      else { const c = await createUserWithEmailAndPassword(auth, email, pw); await updateProfile(c.user, { displayName: String(fd.get('name') || '').trim() }); render(); }
     } catch (e) { err.textContent = authMsg(e.code); }
   } else if (f.id === 'empForm') {
     const name = String(fd.get('name') || '').trim(); if (!name) return;
@@ -818,7 +817,7 @@ document.addEventListener('submit', async ev => {
   } else if (f.id === 'timesForm') { saveTimes(f);
   } else if (f.id === 'screenForm') {
     const screen = String(fd.get('screen') || '').trim().toLowerCase();
-    if (screen && screen === OWNER_EMAIL.toLowerCase()) return toast('Use a different account from your own.');
+    if (screen && screen === String((S.user && S.user.email) || '').toLowerCase()) return toast('Use a different account from your own.');
     try { await setDoc(doc(db, 'settings', 'main'), { verify: { screen } }, { merge: true }); toast(screen ? 'Saved. Sign in with ' + screen + ' on the office screen.' : 'Office screen account removed.'); } catch (e) { fail(e); }
   } else if (f.id === 'linkForm') {
     const code = String(fd.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length !== 6) return toast('The code has 6 letters and numbers.');
@@ -840,10 +839,10 @@ $('#install').addEventListener('click', async () => { if (!installEvt) return; i
 S.user = undefined; route();
 onAuthStateChanged(auth, u => {
   stop(subs); stop(monthSubs); stop(meSubs); stop(meMonthSubs);
-  S.user = u; S.owner = !!(u && u.email && u.email.toLowerCase() === OWNER_EMAIL.toLowerCase());
+  S.user = u; S.owner = !!(u && OWNER_UIDS.includes(u.uid));
   S.loaded = false; S.emps = {}; S.att = {}; S.punches = []; S.links = {}; S.notices = [];
   S.me = { link: undefined, empId: undefined, emp: null, att: null, punches: [], month: ymd(new Date()).slice(0, 7), newIds: null };
   S.screen = false; S.setup = null; S.ocIn = ''; S.pcIn = ''; S.pc = null; S.devs = []; stop(devSubs);
-  if (u && S.owner && u.emailVerified) startOwner(); else if (u && !S.owner) { S.screen = undefined; checkScreen(u); }
+  if (u && S.owner) startOwner(); else if (u && !S.owner) { S.screen = undefined; checkScreen(u); }
   render();
 });
