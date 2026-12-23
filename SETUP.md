@@ -96,28 +96,10 @@ Firebase's free plan (Spark) covers a small business easily: 50,000 reads and 20
 
 Employees then tap **Continue with Google** and enter their link code, the same as with an email account.
 
-## New web address: rssattendance.web.app (free)
+## Publishing the security rules
 
-1. Open **https://console.cloud.google.com/?cloudshell=true** with the same Google account
-   (Cloud Shell is free and needs no card). Paste these one at a time:
-   ```bash
-   git clone https://github.com/SoraVolt/staff-attendance.git
-   ```
-   ```bash
-   cd staff-attendance
-   ```
-   ```bash
-   npx firebase-tools@13 login --no-localhost
-   ```
-   ```bash
-   npx firebase-tools@13 hosting:sites:create rssattendance --project staff-attendance-b3af8
-   ```
-   ```bash
-   npx firebase-tools@13 deploy --only hosting,firestore:rules --project staff-attendance-b3af8
-   ```
-2. Firebase → **Authentication → Settings → Authorized domains** → add `rssattendance.web.app`.
-
-To publish later changes: in Cloud Shell, `cd staff-attendance && git pull`, then run the deploy line again.
+Whenever `firestore.rules` changes, publish it: Firebase console → **Firestore Database → Rules**,
+replace everything with the contents of `firestore.rules` from this repository, then click **Publish**.
 
 ## First sign-in on each device
 
@@ -176,17 +158,10 @@ team stays inside the free allowance, so it normally costs nothing, but a card i
    ```
    (Open the link it shows, sign in, copy the code back into the terminal.)
    ```bash
-   npx firebase-tools@13 hosting:sites:create rssattendance --project staff-attendance-b3af8
-   ```
-   (This reserves the web address **rssattendance.web.app**. Only needed once.)
-   ```bash
-   npx firebase-tools@13 deploy --only hosting,functions,firestore:rules --project staff-attendance-b3af8
+   npx firebase-tools@13 deploy --only functions,firestore:rules --project staff-attendance-b3af8
    ```
    The first deploy takes 3–5 minutes. Answer **y** if asked to enable anything.
-   This publishes the app at **https://rssattendance.web.app**, the office internet check, and
-   the latest security rules (so you no longer paste them by hand).
-   Then in Firebase → **Authentication → Settings → Authorized domains**, add `rssattendance.web.app`
-   so sign-in works at the new address.
+   This publishes the office internet check and the latest security rules.
 3. In the app, go to **Settings → Office internet check**. While connected to the office Wi-Fi,
    tap **Add the internet I'm on now** (once from your phone, once from a computer), then tick
    **Require the office internet for check-in**.
