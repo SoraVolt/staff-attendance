@@ -121,6 +121,18 @@ add a missing check-out or a whole entry, or delete a wrong one. Changed times a
 When adding or editing an employee, set **Works** to **In the field (marked by you)**. They don't check in;
 you mark them on the Today page. **Mark the rest absent** marks everyone not yet marked or checked in.
 
+## Site in-charge (field staff)
+
+You can let one employee mark attendance for some field staff, for example a supervisor at a work site.
+
+1. The in-charge must have the app and be linked to their record (Linked on the Employees page).
+2. On **Employees**, click **Edit** on a field staff member, choose the in-charge under **Site in-charge**, and save.
+3. The in-charge now sees a **Site attendance** card in their app, with P (present), H (half day) and A (absent) for each of their field staff.
+
+The in-charge can only mark **today**, only for their own field staff, and never sees anyone's salary.
+On **Today**, a mark made by the in-charge shows "marked by …". You can change any mark; yours always wins.
+Paid leave can only be given by you.
+
 ## Check-in verification (free)
 
 In the app: **Settings → Check-in verification**. Each can be switched on or off any time.

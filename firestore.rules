@@ -166,6 +166,36 @@ service cloud.firestore {
         && request.resource.data.at == request.time;
     }
 
+    // Site in-charge. The owner picks an employee to mark some field staff. The owner keeps a list
+    // (names only, no salaries) for each in-charge, readable only by that in-charge.
+    match /crews/{id} {
+      allow read: if isOwner() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow write: if isOwner();
+    }
+    // Marks made by a site in-charge, kept apart from the owner's own marks (which always win).
+    // An in-charge can only mark their own field staff, only for today (India time), only P, H or A.
+    function siteOk(id) {
+      let d = request.resource.data;
+      let t = request.time + duration.value(330, 'm');
+      let mo = string(t.year()) + '-' + (t.month() < 10 ? '0' : '') + string(t.month());
+      let dk = (t.day() < 10 ? '0' : '') + string(t.day());
+      let emp = get(/databases/$(database)/documents/employees/$(d.empId)).data;
+      let old = resource == null ? {} : resource.data.get('days', {});
+      return isMember()
+        && d.keys().hasOnly(['empId', 'uid', 'month', 'inch', 'days'])
+        && id == d.empId + '_' + d.month && d.month == mo
+        && emp.get('kind', '') == 'field' && emp.get('inch', '') == myEmpId() && d.inch == myEmpId()
+        && d.uid == emp.get('uid', '')
+        && d.days is map && d.days.diff(old).affectedKeys().hasOnly([dk])
+        && (!(dk in d.days) || d.days[dk] in ['P', 'H', 'A']);
+    }
+    match /site/{id} {
+      allow read: if isOwner() || (signedIn() && (resource == null || resource.data.uid == request.auth.uid
+        || (isMember() && resource.data.inch == myEmpId())));
+      allow create, update: if siteOk(id);
+      allow delete: if isOwner();
+    }
+
     // Office internet passes. Only the server writes these.
     match /netpass/{uid} {
       allow read: if isOwner() || (signedIn() && request.auth.uid == uid);

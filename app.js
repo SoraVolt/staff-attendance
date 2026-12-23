@@ -49,7 +49,7 @@ const month = () => S.date.slice(0, 7);
 const emps = () => Object.values(S.emps).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 const fmt = (v, cur) => { cur = cur || S.set.cur; return cur + '\u00a0' + Math.round(v || 0).toLocaleString(cur === '₹' ? 'en-IN' : undefined); };
 function fail(e) { console.error(e); toast(e && e.code === 'permission-denied' ? 'Not allowed: the server refused this change.' : 'Could not save. Check your connection and try again.'); }
-function sub(ref, fn, list = subs) { list.push(onSnapshot(ref, fn, e => { console.error(e); if (e.code === 'permission-denied') toast('Access refused for some records.'); })); }
+function sub(ref, fn, list = subs, onErr) { list.push(onSnapshot(ref, fn, onErr || (e => { console.error(e); if (e.code === 'permission-denied') toast('Access refused for some records.'); }))); }
 function stop(list) { list.splice(0).forEach(u => u()); }
 function normSet(d) { return { biz: d.biz || '', cur: d.cur || '₹', off: Array.isArray(d.off) ? d.off.map(Number) : [0], fullH: +d.fullH || 6, halfH: d.halfH != null ? +d.halfH : 3, office: d.office || null, net: { on: !!(d.net && d.net.on), ips: (d.net && Array.isArray(d.net.ips)) ? d.net.ips : [] }, verify: { code: !!(d.verify && d.verify.code), confirm: !!(d.verify && d.verify.confirm), pc: !!(d.verify && d.verify.pc), screen: (d.verify && typeof d.verify.screen === 'string') ? d.verify.screen : '' } }; }
 const DEV_KEY = 'att-office-computer';
@@ -123,6 +123,7 @@ function startOwner() {
     for (const e of emps()) if (!e.code) setDoc(doc(db, 'employees', e.id), { code: newCode() }, { merge: true }).catch(fail);
     doLinks(); render();
   });
+  sub(collection(db, 'crews'), s => { S.crews = {}; s.forEach(d => { const x = d.data(); S.crews[d.id] = { uid: x.uid, staff: x.staff }; }); syncCrews(); }, subs, e => console.warn('crews', e.code));
   sub(collection(db, 'devices'), s => { S.devs = s.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id })); render(); });
   sub(collection(db, 'links'), s => { S.links = {}; s.forEach(d => { S.links[d.id] = d.data(); }); doLinks(); render(); });
   sub(query(collection(db, 'notices'), orderBy('at', 'desc'), limit(50)), s => { S.notices = s.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id })); render(); });
@@ -130,8 +131,31 @@ function startOwner() {
 }
 function watchMonth() {
   stop(monthSubs); const m = month(); S.att = {}; S.punches = [];
-  sub(query(collection(db, 'att'), where('month', '==', m)), s => { S.att = {}; s.forEach(d => { const x = d.data(); S.att[x.empId] = x; }); render(); }, monthSubs);
+  S.attRaw = {}; S.site = {};
+  sub(query(collection(db, 'att'), where('month', '==', m)), s => { S.attRaw = {}; s.forEach(d => { const x = d.data(); S.attRaw[x.empId] = x; }); mergeOwnerAtt(); render(); }, monthSubs);
+  sub(query(collection(db, 'site'), where('month', '==', m)), s => { S.site = {}; s.forEach(d => { const x = d.data(); S.site[x.empId] = x; }); mergeOwnerAtt(); render(); }, monthSubs, e => console.warn('site marks', e.code));
   sub(query(collection(db, 'punches'), where('month', '==', m)), s => { S.punches = realPunches(s, m); render(); }, monthSubs);
+}
+// Marks from a site in-charge sit under the owner's own marks: the owner's mark always wins.
+function mergeAtt(att, site) {
+  const sd = (site && site.days) || {}; if (!Object.keys(sd).length) return att;
+  return { ...(att || {}), days: { ...sd, ...((att && att.days) || {}) } };
+}
+function mergeOwnerAtt() {
+  S.att = {}; for (const id of new Set([...Object.keys(S.attRaw || {}), ...Object.keys(S.site || {})])) S.att[id] = mergeAtt(S.attRaw[id], S.site[id]);
+}
+const fromSite = (id, dd) => !((S.attRaw[id] || {}).days || {})[dd] && !!((S.site[id] || {}).days || {})[dd];
+// Keep each in-charge's list of field staff (names only) in step with the employee records.
+let crewBusy = false;
+async function syncCrews() {
+  if (!S.loaded || !S.crews || crewBusy) return;
+  const want = {};
+  for (const e of emps()) { const ic = isField(e) && e.inch && S.emps[e.inch]; if (ic && ic.uid && ic.id !== e.id) { want[ic.id] = want[ic.id] || { uid: ic.uid, staff: {} }; want[ic.id].staff[e.id] = { name: e.name, uid: e.uid || '' }; } }
+  const b = writeBatch(db); let n = 0;
+  for (const id in want) if (JSON.stringify(S.crews[id] || null) !== JSON.stringify(want[id])) { b.set(doc(db, 'crews', id), want[id]); n++; }
+  for (const id in S.crews) if (!want[id]) { b.delete(doc(db, 'crews', id)); n++; }
+  if (!n) return; crewBusy = true;
+  try { await b.commit(); } catch (err) { console.error(err); } crewBusy = false;
 }
 const linking = new Set();
 async function doLinks() {
@@ -170,8 +194,8 @@ function vMark() {
       return `${hm(s.i)}–${s.o ? hm(s.o) : (isToday ? 'now' : '?')}${away}${s.pin.via === 'pc' ? ' <span class="pill">computer</span>' : ''}${s.pin.edited || (s.pout && s.pout.edited) ? ' <span class="pill">edited</span>' : ''}${s.wait ? ' <span class="pill">waiting</span>' : ''}`;
     }).join(', ');
     const ed = !isField(e) ? `<button type="button" class="link" data-act="editT" data-id="${esc(e.id)}">${S.editT === e.id ? 'Close' : all.length ? 'Edit times' : 'Add times'}</button>` : '';
-    const t = isField(e) ? '<span class="time">Field · marked by you</span>' : all.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''} ${ed}</span>` : ed ? `<span class="time">${ed}</span>` : '';
-    return `${isField(e) && !isField(list[i - 1]) ? '<li class="grph">Field staff · marked by you</li>' : ''}<li><div class="person"><span class="av" aria-hidden="true">${esc(String(e.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(e.name)}</b><span>${esc(e.role || '—')}${e.uid ? '' : ' · not linked'}</span>${t}</div></div>
+    const ic = isField(e) && e.inch && S.emps[e.inch], t = isField(e) ? `<span class="time">${ic ? 'Field · site in-charge: ' + esc(ic.name) : 'Field · marked by you'}${fromSite(e.id, day) ? ' <span class="pill">marked by ' + esc(ic ? ic.name.split(' ')[0] : 'in-charge') + '</span>' : ''}</span>` : all.length ? `<span class="time">${st} · ${dur(sumMs(ses, isToday))} ${open ? (isToday ? '<span class="live">● in office</span>' : '<span class="bad">no check-out</span>') : ''} ${ed}</span>` : ed ? `<span class="time">${ed}</span>` : '';
+    return `${isField(e) && !isField(list[i - 1]) ? '<li class="grph">Field staff</li>' : ''}<li><div class="person"><span class="av" aria-hidden="true">${esc(String(e.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(e.name)}</b><span>${esc(e.role || '—')}${e.uid ? '' : ' · not linked'}</span>${t}</div></div>
       <div class="marks" role="group" aria-label="Attendance for ${esc(e.name)}">${Object.keys(MK).map(k => `<button class="${k} ${!man && mk === k ? 'auto' : ''}" data-act="mark" data-id="${esc(e.id)}" data-v="${k}" aria-pressed="${man === k}" title="${!man && mk === k ? 'From check-in. Tap to confirm.' : ''}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>${S.editT === e.id ? vTimes(e, all) : ''}`;
   });
   const pend = S.punches.filter(p => p.type === 'in' && p.needOk && p.ok === undefined).sort((a, b) => b.at - a.at);
@@ -277,11 +301,12 @@ function vStaff() {
     <label>${ed && (ed.raises || []).length ? 'Starting salary' : 'Monthly salary'} (${esc(S.set.cur)})<input name="salary" type="number" min="0" step="1" required value="${esc(ed?.salary)}"></label>
     <label>Phone<input name="phone" type="tel" value="${esc(ed?.phone)}"></label>
     <label>Joining date<input name="joined" type="date" value="${esc(ed?.joined)}"></label>
-    <label>Works<select name="kind"><option value="office">In the office (checks in)</option><option value="field" ${isField(ed) ? 'selected' : ''}>In the field (marked by you)</option></select></label>
+    <label>Works<select name="kind"><option value="office">In the office (checks in)</option><option value="field" ${isField(ed) ? 'selected' : ''}>In the field (no check-in)</option></select></label>
+    <label>Site in-charge <span class="sub">(field staff only)</span><select name="inch"><option value="">None: I mark them myself</option>${emps().filter(x => x.uid && (!ed || x.id !== ed.id)).map(x => `<option value="${esc(x.id)}" ${ed && ed.inch === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
     <div class="grp"><button class="pri">${ed ? 'Save changes' : 'Add employee'}</button>${ed ? '<button type="button" data-act="cancel">Cancel</button>' : ''}</div></div></form>
     ${emps().length ? `<p class="note"><b>Giving an employee the app:</b> send them this website's address and their link code. They create an account in the app, enter the code, and are connected to their record.</p>
     <div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th class="n">Current salary</th><th>Phone</th><th>App access</th><th></th></tr></thead><tbody>
-    ${emps().map(e => `<tr><td><b>${esc(e.name)}</b>${e.joined ? `<br><span class="sub" style="font-size:13px">Joined ${esc(e.joined)}</span>` : ''}</td><td>${esc(e.role || '—')}<br><span class="pill">${isField(e) ? 'Field' : 'Office'}</span></td><td class="n">${fmt(salaryFor(e, curMonth()))}${(e.raises || []).some(x => x.from > curMonth()) ? '<br><span class="pill">raise coming</span>' : ''}</td><td>${esc(e.phone || '—')}</td>
+    ${emps().map(e => `<tr><td><b>${esc(e.name)}</b>${e.joined ? `<br><span class="sub" style="font-size:13px">Joined ${esc(e.joined)}</span>` : ''}</td><td>${esc(e.role || '—')}<br><span class="pill">${isField(e) ? 'Field' : 'Office'}</span>${isField(e) && e.inch && S.emps[e.inch] ? `<br><span class="sub" style="font-size:13px">In-charge: ${esc(S.emps[e.inch].name)}</span>` : ''}${Object.values(S.emps).some(x => isField(x) && x.inch === e.id) ? ' <span class="pill">site in-charge</span>' : ''}</td><td class="n">${fmt(salaryFor(e, curMonth()))}${(e.raises || []).some(x => x.from > curMonth()) ? '<br><span class="pill">raise coming</span>' : ''}</td><td>${esc(e.phone || '—')}</td>
     <td>${e.uid ? `<span class="ok">Linked</span> <span class="sub" style="font-size:13px">${esc(e.linkedEmail || '')}</span> <button data-act="unlink" data-id="${esc(e.id)}">${S.ask === 'u' + e.id ? 'Confirm unlink' : 'Unlink'}</button>` : `Code <span class="code">${esc(e.code || '…')}</span>`}</td>
     <td><button data-act="raise" data-id="${esc(e.id)}">Increment</button> <button data-act="edit" data-id="${esc(e.id)}">Edit</button> <button data-act="del" data-id="${esc(e.id)}">${S.ask === 'd' + e.id ? 'Confirm remove' : 'Remove'}</button></td></tr>`).join('')}</tbody></table></div>` : ''}` + vDevs();
 }
@@ -496,8 +521,31 @@ function watchMe() {
   sub(doc(db, 'settings', 'main'), s => { if (s.exists()) S.set = normSet(s.data()); render(); }, meSubs);
   sub(doc(db, 'employees', id), s => { S.me.emp = s.exists() ? { ...s.data(), id } : null; render(); }, meSubs);
   watchDev();
+  S.me.crew = null; stop(crewSubs);
+  sub(doc(db, 'crews', id), s => { S.me.crew = s.exists() ? s.data() : null; watchCrew(); render(); }, meSubs, () => {});
   sub(query(collection(db, 'notices'), orderBy('at', 'desc'), limit(50)), s => { S.notices = s.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id })); markSeen(); render(); }, meSubs);
   watchMeMonth();
+}
+let crewSubs = [];
+function watchCrew() {
+  stop(crewSubs); S.me.cmarks = {}; const c = S.me.crew; if (!c || !c.staff) return;
+  const m = ymd(new Date()).slice(0, 7);
+  for (const id in c.staff) sub(doc(db, 'site', id + '_' + m), s => { S.me.cmarks[id] = s.exists() ? (s.data().days || {}) : {}; render(); }, crewSubs, () => {});
+}
+function vCrew() {
+  const c = S.me.crew; if (!c || !c.staff || !Object.keys(c.staff).length) return '';
+  const now = new Date(), dd = ymd(now).slice(8), list = Object.entries(c.staff).sort((a, b) => a[1].name.localeCompare(b[1].name));
+  const done = list.filter(([id]) => (S.me.cmarks[id] || {})[dd]).length;
+  return `<section class="card"><h2>Site attendance · ${now.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} <span class="pill">${done} of ${list.length} marked</span></h2>
+    <p class="sub">You are the site in-charge for these field staff. Mark today's attendance. Your employer can see and change it.</p>
+    <ul class="roll">${list.map(([id, x]) => { const v = (S.me.cmarks[id] || {})[dd] || ''; return `<li><div class="person"><span class="av" aria-hidden="true">${esc(String(x.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><div class="who"><b>${esc(x.name)}</b></div></div>
+      <div class="marks" role="group" aria-label="Attendance for ${esc(x.name)}">${['P', 'H', 'A'].map(k => `<button class="${k}" data-act="cmark" data-id="${esc(id)}" data-v="${k}" aria-pressed="${v === k}">${k}<small>${MK[k].split(' ')[0]}</small></button>`).join('')}</div></li>`; }).join('')}</ul></section>`;
+}
+async function crewMark(id, v) {
+  const c = S.me.crew, x = c && c.staff && c.staff[id]; if (!x) return;
+  const td = ymd(new Date()), m = td.slice(0, 7), dd = td.slice(8), cur = (S.me.cmarks[id] || {})[dd];
+  try { await setDoc(doc(db, 'site', id + '_' + m), { empId: id, uid: x.uid || '', month: m, inch: S.me.empId, days: { [dd]: cur === v ? deleteField() : v } }, { merge: true }); }
+  catch (err) { console.error(err); toast(err && err.code === 'permission-denied' ? 'Not allowed. You can only mark today, for the staff you are in charge of.' : 'Could not save. Check your connection and try again.'); }
 }
 let devSubs = [];
 function watchDev() {
@@ -507,7 +555,9 @@ function watchDev() {
 let meMonthSubs = [];
 function watchMeMonth() {
   stop(meMonthSubs); const m = S.me.month, uid = S.user.uid; S.me.att = null; S.me.punches = [];
-  sub(doc(db, 'att', S.me.empId + '_' + m), s => { S.me.att = s.exists() ? s.data() : null; render(); }, meMonthSubs);
+  S.me.attRaw = null; S.me.site = null;
+  sub(doc(db, 'att', S.me.empId + '_' + m), s => { S.me.attRaw = s.exists() ? s.data() : null; S.me.att = mergeAtt(S.me.attRaw, S.me.site); render(); }, meMonthSubs);
+  sub(doc(db, 'site', S.me.empId + '_' + m), s => { S.me.site = s.exists() ? s.data() : null; S.me.att = mergeAtt(S.me.attRaw, S.me.site); render(); }, meMonthSubs, () => {});
   sub(query(collection(db, 'punches'), where('uid', '==', uid), where('month', '==', m)), s => { S.me.punches = realPunches(s, m); render(); }, meMonthSubs);
 }
 let seenBusy = false;
@@ -573,7 +623,7 @@ function vMe() {
   const rejected = m === curM && S.me.punches.some(p => p.type === 'in' && p.day === dd && p.ok === false);
   let h = '';
   if (m === curM && isField(e)) {
-    h += `<section class="clock"><div><p class="sub">${now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p><p class="big">Marked by your employer</p><p style="margin:0">You work outside the office, so you don't need to check in. Your employer marks your attendance.</p></div></section>`;
+    h += `<section class="clock"><div><p class="sub">${now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p><p class="big">Marked by your ${e.inch ? 'site in-charge' : 'employer'}</p><p style="margin:0">You work outside the office, so you don't need to check in. Your ${e.inch ? 'site in-charge marks your attendance, and your employer can change it' : 'employer marks your attendance'}.</p></div></section>`;
   } else if (m === curM) {
     h += `<section class="clock"><div><p class="sub">${now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
       <p class="big">${open ? (last.wait ? 'Checked in · waiting for confirmation' : 'In office since ' + hm(last.i)) : ses.length ? 'Checked out' : 'Not checked in yet'}</p>
@@ -589,6 +639,7 @@ function vMe() {
     const stale = Object.keys(sbd).filter(k => k < dd && isOpen(sbd[k]));
     if (stale.length) h += `<p class="note warn">You didn't check out on ${stale.map(Number).join(', ')} ${monthName(m).split(' ')[0]}. Ask your employer to correct ${stale.length > 1 ? 'those days' : 'that day'}.</p>`;
   }
+  if (m === curM) h += vCrew();
   if (S.notices.length) {
     const nw = S.me.newIds || new Set(), list = S.notices.slice(0, S.showAllN ? 50 : 3);
     h += `<section style="margin-bottom:20px"><div class="bar" style="margin-bottom:10px"><h2>Notices${nw.size ? `<span class="badge">${nw.size} new</span>` : ''}</h2>${S.notices.length > 3 ? `<button data-act="allN">${S.showAllN ? 'Show fewer' : 'Show all ' + S.notices.length}</button>` : ''}</div>
@@ -650,14 +701,25 @@ function render() {
   else if (!S.loaded) html = '<p class="sub">Loading…</p>';
   else if (!emps().length && !['staff', 'settings', 'notices'].includes(S.view)) html = `<div class="empty"><h2>No employees yet</h2><p>Set your office location, then add your staff and their monthly salary.</p><p class="grp" style="justify-content:center"><a href="#settings"><button class="pri">Office location</button></a><a href="#staff"><button>Add employees</button></a></p></div>`;
   else html = ({ calendar: vCalendar, register: vRegister, salary: vSalary, staff: vStaff, notices: vNotices, settings: vSettings, code: vCode })[S.view]?.() || vMark();
+  const fe = document.activeElement, caret = fe && fe.form && fe.name && typeof fe.selectionStart === 'number' ? [fe.form.id, fe.name, fe.selectionStart, fe.selectionEnd] : null;
   $('#main').innerHTML = html;
+  // Put back anything typed into a form that was not sent yet, so live updates never wipe it.
+  for (const fid in typing) { const fm = document.getElementById(fid); if (!fm || fm.tagName !== 'FORM') continue; for (const n in typing[fid]) { const el = fm.elements[n]; if (!el || !el.tagName) continue; if (el.type === 'checkbox') el.checked = typing[fid][n]; else el.value = typing[fid][n]; } }
   if (f && !['date', 'month'].includes(f) && document.getElementById(f)) document.getElementById(f).focus();
+  if (caret) { const fm = document.getElementById(caret[0]), el = fm && fm.elements[caret[1]]; if (el && el.focus) { el.focus(); try { el.setSelectionRange(caret[2], caret[3]); } catch (e) { } } }
 }
 
 /* ---------- events ---------- */
+let typing = {};
+const keepTyped = ev => { const t = ev.target, fm = t.form; if (!fm || !fm.id || !t.name || t.type === 'hidden') return; (typing[fm.id] = typing[fm.id] || {})[t.name] = t.type === 'checkbox' ? t.checked : t.value; };
+document.addEventListener('input', keepTyped); document.addEventListener('change', keepTyped);
+document.addEventListener('submit', ev => { delete typing[ev.target.id]; }, true);
+document.addEventListener('click', ev => { if (ev.target.closest('[data-act]')) typing = {}; }, true);
+addEventListener('hashchange', () => { typing = {}; });
 function setDate(ds) { const old = month(); S.date = ds; if (month() !== old && S.owner) watchMonth(); render(); }
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = b.dataset.id, e = S.emps[id];
+  if (a === 'cmark') { crewMark(b.dataset.id, b.dataset.v); return; }
   if (a === 'amode') { S.authMode = b.dataset.v; render(); }
   else if (a === 'install') $('#install').click();
   else if (a === 'vCode' || a === 'vConfirm') {
@@ -730,8 +792,8 @@ document.addEventListener('click', async ev => {
   else if (a === 'day') { const d = new Date(S.date + 'T00:00'); d.setDate(d.getDate() + +b.dataset.v); setDate(ymd(d)); }
   else if (a === 'today') setDate(ymd(new Date()));
   else if (a === 'mon') { const nm = shiftMonth(month(), +b.dataset.v); const [y, mo] = nm.split('-').map(Number); setDate(nm + '-' + pad(Math.min(+S.date.slice(8), new Date(y, mo, 0).getDate()))); }
-  else if (a === 'mark' && e) { const day = S.date.slice(8), cur = ((S.att[id] || {}).days || {})[day]; setMark(e, day, cur === b.dataset.v ? '' : b.dataset.v); }
-  else if (a === 'cyc' && e) { const cur = ((S.att[id] || {}).days || {})[b.dataset.d] || ''; setMark(e, b.dataset.d, CYCLE[(CYCLE.indexOf(cur) + 1) % CYCLE.length]); }
+  else if (a === 'mark' && e) { const day = S.date.slice(8), cur = ((S.attRaw[id] || {}).days || {})[day]; setMark(e, day, cur === b.dataset.v ? '' : b.dataset.v); }
+  else if (a === 'cyc' && e) { const cur = ((S.attRaw[id] || {}).days || {})[b.dataset.d] || ''; setMark(e, b.dataset.d, CYCLE[(CYCLE.indexOf(cur) + 1) % CYCLE.length]); }
   else if (a === 'allP') {
     const m = month(), day = S.date.slice(8), bt = writeBatch(db); let n = 0;
     for (const x of emps()) if (!((S.att[x.id] || {}).days || {})[day]) { bt.set(doc(db, 'att', x.id + '_' + m), { empId: x.id, uid: x.uid || '', month: m, days: { [day]: 'P' } }, { merge: true }); n++; }
@@ -799,6 +861,7 @@ document.addEventListener('submit', async ev => {
     const name = String(fd.get('name') || '').trim(); if (!name) return;
     const id = S.editing || doc(collection(db, 'employees')).id, old = S.emps[id] || {};
     const data = { name, role: String(fd.get('role') || '').trim(), salary: Math.max(0, +fd.get('salary') || 0), phone: String(fd.get('phone') || '').trim(), joined: String(fd.get('joined') || ''), kind: fd.get('kind') === 'field' ? 'field' : 'office', code: old.code || newCode(), uid: old.uid || '' };
+    data.inch = data.kind === 'field' && S.emps[fd.get('inch')] ? String(fd.get('inch')) : '';
     try { await setDoc(doc(db, 'employees', id), data, { merge: true }); toast(S.editing ? 'Saved.' : name + ' added. Their link code is ' + data.code + '.'); S.editing = null; render(); } catch (e) { fail(e); }
   } else if (f.id === 'raiseForm') {
     const e = S.emps[S.raising]; if (!e) return; const r = raiseCalc(e, fd); if (!r) return toast('Enter a value and a start month.');
@@ -837,10 +900,10 @@ $('#install').addEventListener('click', async () => { if (!installEvt) return; i
 
 /* ---------- start ---------- */
 S.user = undefined; route();
-onAuthStateChanged(auth, u => {
-  stop(subs); stop(monthSubs); stop(meSubs); stop(meMonthSubs);
+onAuthStateChanged(auth, u => { typing = {};
+  stop(subs); stop(monthSubs); stop(meSubs); stop(meMonthSubs); stop(crewSubs);
   S.user = u; S.owner = !!(u && OWNER_UIDS.includes(u.uid));
-  S.loaded = false; S.emps = {}; S.att = {}; S.punches = []; S.links = {}; S.notices = [];
+  S.loaded = false; S.emps = {}; S.att = {}; S.attRaw = {}; S.site = {}; S.crews = undefined; S.punches = []; S.links = {}; S.notices = [];
   S.me = { link: undefined, empId: undefined, emp: null, att: null, punches: [], month: ymd(new Date()).slice(0, 7), newIds: null };
   S.screen = false; S.setup = null; S.ocIn = ''; S.pcIn = ''; S.pc = null; S.devs = []; stop(devSubs);
   if (u && S.owner) startOwner(); else if (u && !S.owner) { S.screen = undefined; checkScreen(u); }
